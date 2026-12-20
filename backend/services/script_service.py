@@ -22,10 +22,15 @@ def _parse_ai_json(raw_text: str) -> dict:
     # Why: Python's json.loads() crashes if extra backticks sit around the JSON braces.
     cleaned = raw_text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     data = json.loads(cleaned)
-    return {
-        "script": str(data["script"]).strip(),
-        "overlay_lines": [str(line).strip() for line in data.get("overlay_lines", [])[:3]],
-    }
+    # Invalid replies should trigger Auto fallback, never become speech.
+    script, lines = data["script"], data["overlay_lines"]
+    if not isinstance(script, str) or not script.strip() or len(script)>2000:
+        raise ValueError("Invalid script")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 6 or any(
+        not isinstance(line, str) or not line.strip() or len(line)>50 for line in lines
+    ):
+        raise ValueError("Invalid captions")
+    return {"script": script.strip(), "overlay_lines": [line.strip() for line in lines]}
 
 
 def _call_gemini(prompt: str, api_key: str) -> dict:
@@ -62,20 +67,14 @@ def _call_groq(prompt: str, api_key: str) -> dict:
     return _parse_ai_json(result["choices"][0]["message"]["content"])
 
 
-def generate_ad_script(description: str) -> dict:
-    # Try Gemini first; if Gemini fails or has no key, fall back to Groq automatically.
-    # Why: Using two keys gives us high reliability so one busy service never stops us.
+def generate_ad_script(description, provider="auto"):
     prompt = PROMPT_TEMPLATE.format(description=description)
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
-    groq_key = os.getenv("GROQ_API_KEY", "").strip()
-
-    if gemini_key:
-        try:
-            return {**_call_gemini(prompt, gemini_key), "provider": "gemini"}
-        except Exception:
-            if not groq_key:
-                raise
-    if groq_key:
-        return {**_call_groq(prompt, groq_key), "provider": "groq"}
-
-    raise RuntimeError("No API key found. Add GEMINI_API_KEY or GROQ_API_KEY in backend/.env")
+    for name, writer in [("gemini", _call_gemini), ("groq", _call_groq)]:
+        key = os.getenv(name.upper() + "_API_KEY", "").strip()
+        if key and provider in ("auto", name):
+            try:
+                return {**writer(prompt, key), "provider": name}
+            except Exception:
+                # Keep raw provider errors private.
+                continue
+    raise RuntimeError("No valid draft. Check the selected provider key or quota and try again.")

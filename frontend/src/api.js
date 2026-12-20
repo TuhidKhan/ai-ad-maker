@@ -24,8 +24,8 @@ export async function uploadProduct(photoFile, description) {
 }
 
 // Ask the backend AI (Gemini first, Groq backup) to write a fresh script + 3 video captions.
-export async function generateScript(projectId) {
-  const res = await fetch(`${BACKEND_URL}/script/generate/${projectId}`, { method: "POST" });
+export async function generateScript(projectId, provider) {
+  const res = await fetch(`${BACKEND_URL}/script/generate/${projectId}?provider=${provider}`, { method: "POST" });
   const data = await res.json();
   if (!res.ok) throw new Error(data.detail || "Script generation failed");
   return data;

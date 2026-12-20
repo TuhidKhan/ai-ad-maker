@@ -1,6 +1,7 @@
 # Path grabs file extensions (like ".jpg"); uuid makes unique IDs for each ad project.
 from pathlib import Path
 import uuid
+from typing import Literal
 
 # FastAPI builds the server; File, Form, and UploadFile accept photo + text uploads;
 # HTTPException sends clean error messages when bad input is sent.
@@ -101,12 +102,12 @@ class ApproveScriptRequest(BaseModel):
 # Generates (or re-generates on "Try Again") a script for a saved project_id.
 # Why: Does NOT overwrite approved_script yet, so the shop owner can preview first.
 @app.post("/script/generate/{project_id}")
-def create_script(project_id: str):
+def create_script(project_id: str, provider: Literal["auto", "gemini", "groq"] = "auto"):
     projects = config.load_projects()
     if project_id not in projects:
         raise HTTPException(status_code=404, detail="Project ID not found.")
     try:
-        result = generate_ad_script(projects[project_id]["description"])
+        result = generate_ad_script(projects[project_id]["description"], provider)
         return {"project_id": project_id, **result}
     except Exception as err:
         raise HTTPException(status_code=500, detail=f"Script generation failed: {err}")
@@ -122,6 +123,12 @@ def approve_script(payload: ApproveScriptRequest):
     if not payload.script.strip():
         raise HTTPException(status_code=400, detail="Approved script cannot be empty.")
 
+    if len(payload.script)>2000 or not 1 <= len(payload.overlay_lines) <= 6 or any(
+        not line.strip() or len(line)>50 or len(line.splitlines())>1 for line in payload.overlay_lines
+    ):
+        raise HTTPException(400, "Use 1-6 short captions of up to 50 characters each.")
+    # A new script invalidates older recordings.
+    projects[payload.project_id].update(approved_audio=None, draft_audio=None, final_video=None)
     projects[payload.project_id]["approved_script"] = payload.script.strip()
     projects[payload.project_id]["overlay_lines"] = payload.overlay_lines
     config.save_projects(projects)

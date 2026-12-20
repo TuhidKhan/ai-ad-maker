@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { approveScript, generateScript } from "../api.js";
 
 export default function ScriptStep({ project, onComplete }) {
   const [script, setScript] = useState("");
   const [overlayLines, setOverlayLines] = useState([]);
+  const [writer, setWriter] = useState("auto");
   const [provider, setProvider] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -14,7 +15,7 @@ export default function ScriptStep({ project, onComplete }) {
     setLoading(true);
     setError("");
     try {
-      const data = await generateScript(project.project_id);
+      const data = await generateScript(project.project_id, writer);
       setScript(data.script);
       setOverlayLines(data.overlay_lines || []);
       setProvider(data.provider);
@@ -26,11 +27,6 @@ export default function ScriptStep({ project, onComplete }) {
   }
 
   // Generate the first script automatically as soon as Screen 2 opens.
-  useEffect(() => {
-    loadNewScript();
-  }, [project.project_id]);
-
-  // Save the approved script on the server and advance to Step 3 (Voice).
   async function handleApprove() {
     setLoading(true);
     setError("");
@@ -50,27 +46,34 @@ export default function ScriptStep({ project, onComplete }) {
       {loading && <div role="status" aria-label="Working" className="skeleton" />}
       <p>Product: <strong>{project.description}</strong> {provider && <em>(via {provider})</em>}</p>
 
+      <label>Script writer
+        <select value={writer} disabled={loading} onChange={e => setWriter(e.target.value)}>
+          <option value="auto">Auto (Gemini, then Groq)</option>
+          <option value="gemini">Gemini</option><option value="groq">Groq</option>
+        </select>
+      </label>
       <label htmlFor="script-box">Spoken Voiceover Script</label>
       <textarea
         id="script-box"
-        rows={4}
+        maxLength={2000} rows={4}
         value={script}
         disabled={loading}
         onChange={(e) => setScript(e.target.value)}
-        placeholder={loading ? "AI is writing your script..." : ""}
+        placeholder={loading ? "AI is writing your script..." : "Generate a draft, then edit the words here."}
       />
 
-      {overlayLines.length > 0 && (
-        <p><strong>On-screen video captions:</strong> {overlayLines.join("  •  ")}</p>
-      )}
-
+      {/* Let the owner approve exactly what the video will show. */}
+      {overlayLines.map((line,i) => <label key={i}>Caption {i+1}
+        <input value={line} maxLength={50} disabled={loading}
+          onChange={e => setOverlayLines(overlayLines.map((old,j) => i===j ? e.target.value : old))} />
+      </label>)}
       {error && <p className="error">{error}</p>}
 
       <div className="btn-row">
         <button type="button" className="btn-secondary" onClick={loadNewScript} disabled={loading}>
-          {loading ? "Working..." : "Try Again"}
+          {loading ? "Working..." : provider ? "Try Again" : "Generate Script"}
         </button>
-        <button type="button" className="btn-primary" onClick={handleApprove} disabled={loading || !script.trim()}>
+        <button type="button" className="btn-primary" onClick={handleApprove} disabled={loading || !script.trim() || !overlayLines.length || overlayLines.some(line => !line.trim())}>
           Approve Script →
         </button>
       </div>

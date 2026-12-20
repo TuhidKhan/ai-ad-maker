@@ -167,14 +167,20 @@ async def create_voice(payload: GenerateVoiceRequest):
         filename = await generate_voice(
             payload.project_id, project["approved_script"], payload.provider, payload.voice_id
         )
+        duration = round(audio_seconds(config.AUDIO_DIR / filename), 2)
+        current = config.load_projects()
+        if current[payload.project_id]["approved_script"] != project["approved_script"]:
+            raise ValueError("Script changed")
+        current[payload.project_id]["draft_audio"] = filename
+        config.save_projects(current)
         return {
             "project_id": payload.project_id,
-            "duration": round(audio_seconds(config.AUDIO_DIR / filename), 2),
+            "duration": duration,
             "audio_filename": filename,
             "audio_url": f"/storage/audio/{filename}",
         }
     except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Voice generation failed: {err}")
+        raise HTTPException(status_code=500, detail="Could not record. Check your connection, selected voice key or quota, and FFprobe.")
 
 
 # Locks in the chosen voice file ONLY after the shop owner listens and clicks "Approve".
@@ -184,6 +190,9 @@ def approve_voice(payload: ApproveVoiceRequest):
     projects = config.load_projects()
     if payload.project_id not in projects:
         raise HTTPException(status_code=404, detail="Project ID not found.")
+    if projects[payload.project_id].get("draft_audio") != payload.audio_filename:
+        raise HTTPException(409, "Generate a fresh recording for this script.")
+    projects[payload.project_id]["final_video"] = None
     if not (config.AUDIO_DIR / payload.audio_filename).exists():
         raise HTTPException(status_code=404, detail="Audio file not found on server.")
 

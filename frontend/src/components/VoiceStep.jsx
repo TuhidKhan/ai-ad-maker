@@ -30,9 +30,17 @@ export default function VoiceStep({ project, onComplete }) {
   }, []);
 
   // Switch provider setting and automatically pick that provider's first voice.
+  // Never approve a recording from a different card.
+  function choose(id) {
+    setVoiceId(id);
+    setAudioFilename("");
+    setAudioUrl("");
+    setError("");
+  }
+
   function handleProviderChange(newProvider) {
     setProvider(newProvider);
-    setVoiceId(catalog[newProvider]?.[0]?.id || "");
+    choose(catalog[newProvider]?.[0]?.id || "");
   }
 
   // Generate (or "Try Again") the voiceover audio file for the approved script.
@@ -75,19 +83,24 @@ export default function VoiceStep({ project, onComplete }) {
 
       <p>Estimated length {estimate}s {audioUrl && <strong> / Recorded {duration}s</strong>}</p>
       <label htmlFor="provider-select">Voice Provider Setting</label>
-      <select id="provider-select" value={provider} onChange={(e) => handleProviderChange(e.target.value)}>
+      <select id="provider-select" disabled={loading} value={provider} onChange={(e) => handleProviderChange(e.target.value)}>
         {Object.keys(catalog).map((key) => (
           <option key={key} value={key}>{PROVIDER_NAMES[key] || key}</option>
         ))}
       </select>
 
-      <label htmlFor="voice-select">Voice Character (2 Female, 2 Male)</label>
-      <select id="voice-select" value={voiceId} onChange={(e) => setVoiceId(e.target.value)}>
-        {voices.map((v) => (
-          <option key={v.id} value={v.id}>{v.name} ({v.gender})</option>
-        ))}
-      </select>
-
+      <div className="grid sm:grid-cols-2 gap-3 mt-5">
+        {voices.map(voice => <div key={voice.id}
+          className={"rounded-xl border p-3 min-w-0 " + (voice.id===voiceId ? "border-indigo-600 bg-indigo-50" : "border-gray-200")}>
+          <button className="w-full text-left capitalize" disabled={loading}
+            aria-pressed={voice.id===voiceId} onClick={()=>choose(voice.id)}>
+            {voice.name} / {voice.gender} {voice.id===voiceId && "(selected)"}
+          </button>
+          <audio className="w-full" controls preload="none" aria-label={"Preview "+voice.name}
+            src={voice.sample} onError={()=>setError("Sample unavailable. You can still generate a recording.")} />
+        </div>)}
+      </div>
+      <p>Previews play existing clips. Only Generate Voice sends your script.</p>
       {/* key={audioUrl} forces the browser audio player to reload immediately on "Try Again" */}
       {audioUrl && (
         <div style={{ marginTop: "16px" }}>

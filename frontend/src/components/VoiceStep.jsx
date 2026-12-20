@@ -12,6 +12,9 @@ export default function VoiceStep({ project, onComplete }) {
   const [provider, setProvider] = useState("edge");
   const [voiceId, setVoiceId] = useState("");
   const [audioFilename, setAudioFilename] = useState("");
+  // 144 words per minute is a guide. The recording gives the real time.
+  const estimate = Math.ceil(project.approved_script.trim().split(/\s+/).length / 2.4);
+  const [duration, setDuration] = useState(null);
   const [audioUrl, setAudioUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -38,6 +41,7 @@ export default function VoiceStep({ project, onComplete }) {
     setError("");
     try {
       const data = await generateVoice(project.project_id, provider, voiceId);
+      setDuration(data.duration);
       setAudioFilename(data.audio_filename);
       setAudioUrl(data.audio_url);
     } catch (err) {
@@ -69,6 +73,7 @@ export default function VoiceStep({ project, onComplete }) {
       {loading && <div role="status" aria-label="Working" className="skeleton" />}
       <p><strong>Approved Script:</strong> "{project.approved_script}"</p>
 
+      <p>Estimated length {estimate}s {audioUrl && <strong> / Recorded {duration}s</strong>}</p>
       <label htmlFor="provider-select">Voice Provider Setting</label>
       <select id="provider-select" value={provider} onChange={(e) => handleProviderChange(e.target.value)}>
         {Object.keys(catalog).map((key) => (

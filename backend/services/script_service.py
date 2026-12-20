@@ -12,7 +12,7 @@ load_dotenv()
 # Why JSON: We need BOTH a spoken script (for voice) AND 3 short text lines (for the video screen).
 PROMPT_TEMPLATE = """You are a friendly marketing writer for small shops.
 Product description: "{description}"
-Write a catchy 15-second voiceover script (2 to 3 short sentences, max 40 words) and 3 short on-screen captions (max 5 words each).
+Write a catchy {seconds}-second voiceover script (aim for {words} words) and 3 short on-screen captions (max 5 words each).
 Reply ONLY with valid JSON in this exact shape:
 {{"script": "spoken script here", "overlay_lines": ["caption 1", "caption 2", "caption 3"]}}"""
 
@@ -67,8 +67,8 @@ def _call_groq(prompt: str, api_key: str) -> dict:
     return _parse_ai_json(result["choices"][0]["message"]["content"])
 
 
-def generate_ad_script(description, provider="auto"):
-    prompt = PROMPT_TEMPLATE.format(description=description)
+def generate_ad_script(description, provider="auto", seconds=15):
+    prompt = PROMPT_TEMPLATE.format(description=description, seconds=seconds, words=round(seconds*2.4))
     for name, writer in [("gemini", _call_gemini), ("groq", _call_groq)]:
         key = os.getenv(name.upper() + "_API_KEY", "").strip()
         if key and provider in ("auto", name):

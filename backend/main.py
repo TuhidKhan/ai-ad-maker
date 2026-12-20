@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 import config
 from services.script_service import generate_ad_script
-from services.video_service import build_ad_video
+from services.video_service import build_ad_video, audio_seconds
 from services.voice_service import VOICE_CATALOG, generate_voice
 
 app = FastAPI(title="AI Ad Maker Backend")
@@ -102,12 +102,12 @@ class ApproveScriptRequest(BaseModel):
 # Generates (or re-generates on "Try Again") a script for a saved project_id.
 # Why: Does NOT overwrite approved_script yet, so the shop owner can preview first.
 @app.post("/script/generate/{project_id}")
-def create_script(project_id: str, provider: Literal["auto", "gemini", "groq"] = "auto"):
+def create_script(project_id: str, provider: Literal["auto", "gemini", "groq"] = "auto", seconds: Literal["15","30","45","60"] = "15"):
     projects = config.load_projects()
     if project_id not in projects:
         raise HTTPException(status_code=404, detail="Project ID not found.")
     try:
-        result = generate_ad_script(projects[project_id]["description"], provider)
+        result = generate_ad_script(projects[project_id]["description"], provider, int(seconds))
         return {"project_id": project_id, **result}
     except Exception as err:
         raise HTTPException(status_code=500, detail=f"Script generation failed: {err}")
@@ -169,6 +169,7 @@ async def create_voice(payload: GenerateVoiceRequest):
         )
         return {
             "project_id": payload.project_id,
+            "duration": round(audio_seconds(config.AUDIO_DIR / filename), 2),
             "audio_filename": filename,
             "audio_url": f"/storage/audio/{filename}",
         }

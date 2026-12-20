@@ -4,6 +4,7 @@ import { approveScript, generateScript } from "../api.js";
 export default function ScriptStep({ project, onComplete }) {
   const [script, setScript] = useState("");
   const [overlayLines, setOverlayLines] = useState([]);
+  const [seconds, setSeconds] = useState(15);
   const [writer, setWriter] = useState("auto");
   const [provider, setProvider] = useState("");
   const [loading, setLoading] = useState(false);
@@ -15,7 +16,7 @@ export default function ScriptStep({ project, onComplete }) {
     setLoading(true);
     setError("");
     try {
-      const data = await generateScript(project.project_id, writer);
+      const data = await generateScript(project.project_id, writer, seconds);
       setScript(data.script);
       setOverlayLines(data.overlay_lines || []);
       setProvider(data.provider);
@@ -46,6 +47,11 @@ export default function ScriptStep({ project, onComplete }) {
       {loading && <div role="status" aria-label="Working" className="skeleton" />}
       <p>Product: <strong>{project.description}</strong> {provider && <em>(via {provider})</em>}</p>
 
+      <label>Target length
+        <select value={seconds} disabled={loading} onChange={e=>setSeconds(Number(e.target.value))}>
+          {[15,30,45,60].map(n=><option key={n} value={n}>{n}s</option>)}
+        </select>
+      </label>
       <label>Script writer
         <select value={writer} disabled={loading} onChange={e => setWriter(e.target.value)}>
           <option value="auto">Auto (Gemini, then Groq)</option>

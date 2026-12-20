@@ -15,15 +15,16 @@ def _find_ffmpeg() -> str:
     return path
 
 
-def _get_audio_seconds(ffmpeg_bin: str, audio_path: Path) -> float:
-    # Ask FFmpeg how many seconds long the approved voice file is.
-    # Why: The PDF requires the photo zoom movement to match the exact voice length.
-    proc = subprocess.run([ffmpeg_bin, "-i", str(audio_path)], capture_output=True, text=True)
-    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", proc.stderr)
-    if not match:
-        return 12.0
-    h, m, s = int(match.group(1)), int(match.group(2)), float(match.group(3))
-    return max(4.0, h * 3600 + m * 60 + s)
+def audio_seconds(audio_path: Path) -> float:
+    """Measure the saved file so captions finish with the actual voice."""
+    result = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=nw=1:nk=1", str(audio_path)
+    ], timeout=15)
+    seconds = float(result)
+    if not 0 < seconds < 600:
+        raise ValueError("Invalid recording length")
+    return seconds
 
 
 def _prepare_local_font() -> str:
@@ -44,7 +45,7 @@ def build_ad_video(project_id: str, photo_filename: str, audio_filename: str, ov
     ffmpeg_bin = _find_ffmpeg()
     photo_path = config.UPLOADS_DIR / photo_filename
     audio_path = config.AUDIO_DIR / audio_filename
-    duration = _get_audio_seconds(ffmpeg_bin, audio_path)
+    duration = audio_seconds(audio_path)
     frames = int(duration * 25) + 12
 
     # Fit any photo shape cleanly into 1280x720 HD, upscale 2x for jitter-free motion, then slowly zoom in.

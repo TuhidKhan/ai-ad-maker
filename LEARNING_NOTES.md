@@ -1,96 +1,138 @@
-# AI Ad Maker — Learning Notes
+# Learning the upgrade
 
-## Step 1: Backend Skeleton
-- **What we built:** Created `backend/requirements.txt`, `backend/config.py`, and `backend/main.py` with a `/health` check URL and automatic `storage/` folder setup.
-- **Why:** To make sure Python and FastAPI run cleanly on our computer and our storage folders (`uploads`, `audio`, `videos`, and `projects.json`) exist before we save any files.
-- **How to test it:**
-  1. Activate `venv` inside `backend/` and run `uvicorn main:app --reload`.
-  2. Visit `http://127.0.0.1:8000/health` in the browser and look for `"status": "ok"`.
-  3. Check that `backend/storage/` and `projects.json` were created automatically.
+Start with one pretend shop selling a blue notebook. Keep the browser Network panel open and predict what each click sends before you try it. Use [the Windows setup and Render guide](README.md) first.
 
-## Step 2: Photo Upload & Saving Project Data
-- **What we built:** Added `python-multipart` to `requirements.txt`, added `load_projects()` / `save_projects()` helpers in `config.py`, and created the `POST /upload` endpoint in `main.py`.
-- **Why:** Every later step (script, voice, video) needs a saved product photo on disk, the one-line product description, and a unique `project_id` recorded in `projects.json`.
-- **How to test it:**
-  1. Run `pip install -r requirements.txt` and start `uvicorn main:app --reload`.
-  2. Open `http://127.0.0.1:8000/docs`, click `POST /upload` -> **Try it out**, pick any product image, type a one-line description, and click **Execute**.
-  3. Verify a `200` response with a `project_id`, check `backend/storage/uploads/` for the saved image, and check `backend/storage/projects.json` for the saved record.
+## Short audit
 
-## Step 3: AI Script Writing + Approve / Try Again
-- **What we built:** Added `google-genai` and `python-dotenv` to `requirements.txt`, created `backend/services/script_service.py` (uses Gemini first and automatically falls back to Groq), and added `POST /script/generate/{project_id}` and `POST /script/approve` to `main.py`.
-- **Why:** The shop owner needs to preview an AI-written script (and short video captions), click "Try Again" as many times as they want without overwriting saved data, and lock in their chosen script with "Approve" before generating voice.
-- **How to test it:**
-  1. Put `GEMINI_API_KEY=...` and `GROQ_API_KEY=...` inside `backend/.env`, run `pip install -r requirements.txt`, and restart `uvicorn main:app --reload`.
-  2. In `http://127.0.0.1:8000/docs`, run `POST /script/generate/{project_id}` using a `project_id` from Step 2 and see the returned `script`, `overlay_lines`, and `provider`.
-  3. Run `POST /script/approve` with that `project_id`, `script`, and `overlay_lines`, then check `backend/storage/projects.json` to confirm `approved_script` is saved.
+The original code already had four React components, upload and preview, editable spoken copy, Gemini then Groq fallback, 12 voices, JSON approvals, FFmpeg zoom and a download. Missing pieces included provider choice for writing, length targets, previews, background jobs, final approval and single-service deployment. The browser hardcoded loopback and checked once. Localhost worked only when the expected backend and allowed origin were available. The old audio check accepted any existing filename, a retry could keep stale audio, duration could silently become 12 seconds, captions overlapped the picture and the only font path was Windows-specific.
 
-## Step 4 (Part 1 of 2): Multi-Provider Voice Engine (`voice_service.py`)
-- **What we built:** Added `edge-tts` to `requirements.txt` and created `backend/services/voice_service.py` supporting 3 voice providers (`edge`, `gemini`, `elevenlabs`) with 2 female and 2 male voices in each.
-- **Why:** Splitting the voice worker into its own service file keeps our code modular and lets us test audio file creation on its own before connecting it to FastAPI endpoints in Step 4 (Part 2).
-- **How to test it:**
-  1. Add `ELEVENLABS_API_KEY=...` to `backend/.env` (alongside `GEMINI_API_KEY` and `GROQ_API_KEY`), then run `pip install -r requirements.txt`.
-  2. Run `python -c "import asyncio; from services.voice_service import generate_voice; print(asyncio.run(generate_voice('demo', 'Welcome to our small shop!', 'edge', 'en-US-GuyNeural')))"` inside `backend/`.
-  3. Open `backend/storage/audio/` and click the newly created `.mp3` file in VS Code to hear it play!
+## Learn by following one project
 
-## Step 4 (Part 2 of 2): Voice Endpoints & Static Audio Serving (`main.py`)
-- **What we built:** Mounted `/storage` via FastAPI `StaticFiles` and added `GET /voice/options`, `POST /voice/generate`, and `POST /voice/approve` to `backend/main.py`.
-- **Why:** The website needs a list of available providers/voices, a URL to generate/retry voiceovers from the approved script, a `/storage/audio/...` URL so the browser `<audio>` player can play the sound, and an approve URL to save `approved_audio` into `projects.json`.
-- **How to test it:**
-  1. Start `uvicorn main:app --reload` and open `http://127.0.0.1:8000/docs`.
-  2. Call `GET /voice/options` to see all 3 providers and 12 voices.
-  3. Call `POST /voice/generate` with a `project_id` (that already has an `approved_script`), open `http://127.0.0.1:8000` + the returned `audio_url` in your browser to hear it play, then call `POST /voice/approve` to lock it into `projects.json`.
+### 1. Connection and layout
 
-## Step 5: Video Creation with FFmpeg (`video_service.py` + `/video/generate/{project_id}`)
-- **What we built:** Created `backend/services/video_service.py` (measures exact audio length, adds smooth slow zoom to the product photo, renders timed bottom text captions without covering the product, and mixes in the approved voice) and added `POST /video/generate/{project_id}` to `backend/main.py`.
-- **Why:** This finishes the entire backend pipeline! All 4 backend stages (upload -> script -> voice -> video) now work end-to-end before we touch React.
-- **How to test it:**
-  1. Make sure FFmpeg is installed (`ffmpeg -version`, or install once via `winget install Gyan.FFmpeg` and restart VS Code).
-  2. In `http://127.0.0.1:8000/docs`, call `POST /video/generate/{project_id}` for a project that has both `approved_script` and `approved_audio`.
-  3. Open `http://127.0.0.1:8000` + the returned `video_url` in your browser to watch and hear your finished advertisement MP4!
+App.jsx owns step and project. Children call onComplete with the saved object. This keeps progress tied to a successful response. The sidebar reads step, while the shared footer stays mounted. Tailwind compiles classes via vite.config.js. Inter loads remotely with a system fallback.
 
-## Step 6: React Frontend Setup & Backend Connection (CORS)
-- **What we built:** Enabled `CORSMiddleware` in `backend/main.py` and created the Vite + React starter shell (`package.json`, `vite.config.js`, `index.html`, `src/main.jsx`, `src/api.js`, `src/App.jsx`, `src/index.css`) with a 4-step progress bar and live `/health` connection badge.
-- **Why:** Before building the 4 screens, we make sure the React website runs on port `5173` and is permitted by the browser (CORS) to talk to our FastAPI server on port `8000`.
-- **How to test it:**
-  1. Keep `uvicorn main:app --reload` running in terminal 1 (`backend/`).
-  2. Open a second terminal, run `cd frontend`, `npm install`, and `npm run dev`.
-  3. Open `http://localhost:5173` in your browser and verify the green **"Backend Connected"** badge appears.
+App.refresh calls checkBackendHealth in api.js. A relative /health goes through Vite in development and straight to FastAPI in production. A deployed hardcoded 127.0.0.1 would point to the visitor's own PC. CORS permits direct local development requests. The proxy normally keeps both sides on one browser origin.
 
-## Step 7: Build Screen 1 — Upload Photo & Product Line (`UploadStep.jsx`)
-- **What we built:** Added `uploadProduct()` to `frontend/src/api.js` using `FormData`, created `frontend/src/components/UploadStep.jsx` with a live image preview and one-line text box, and connected it inside `frontend/src/App.jsx`.
-- **Why:** This is the entry screen where the shop owner uploads their product photo and types one short line to create a `project_id` on the backend and move to Step 2 (Script).
-- **How to test it:**
-  1. Keep `uvicorn main:app --reload` running inside `backend/` (with `venv` active) and `npm run dev` running inside `frontend/`.
-  2. Open `http://localhost:5173`, pick any product photo, see the instant preview, type a 1-line description, and click **Save & Continue to Script →**.
-  3. Verify the progress bar highlights `2. Script` and shows your newly created `Project ID`!
+**Test** Stop FastAPI and restart it while Vite stays running. Expect Offline then Connected after the next 15-second check. Resize to phone width and check all four labels and both footer links.
 
-## Step 8: Build Screen 2 — Review Script (`ScriptStep.jsx`)
-- **What we built:** Added `generateScript()` and `approveScript()` to `frontend/src/api.js`, created `frontend/src/components/ScriptStep.jsx` with automatic first script generation, **Try Again**, and **Approve Script →**, and wired it into `frontend/src/App.jsx`.
-- **Why:** Matches the PDF's human-in-the-loop requirement: the shop owner sees the AI script (and which provider wrote it), can retry as many times as needed, and locks it in before moving to Voice.
-- **How to test it:**
-  1. Upload a photo + 1-line description on `http://localhost:5173`.
-  2. Watch Screen 2 automatically display the AI script and 3 on-screen captions.
-  3. Click **Try Again** to watch a fresh script replace it, then click **Approve Script →** to move to Step 3!
+### 2. Upload and storage
 
-## Step 9: Build Screen 3 — Voice Settings & Audio Player (`VoiceStep.jsx`)
-- **What we built:** Added `fetchVoiceOptions()`, `generateVoice()`, and `approveVoice()` to `frontend/src/api.js`, created `frontend/src/components/VoiceStep.jsx` with provider dropdown (`edge`, `gemini`, `elevenlabs`), voice character dropdown (2 female + 2 male per provider), HTML5 `<audio>` player, **Try Again**, and **Approve Voice & Make Video →**, and connected it inside `frontend/src/App.jsx`.
-- **Why:** Lets the shop owner choose any voice provider and character, listen right in the browser before committing, retry different voices freely, and save their exact favorite voice before building the video.
-- **How to test it:**
-  1. Complete Steps 1 & 2 on `http://localhost:5173` to reach Screen 3.
-  2. Pick a provider (e.g., Edge, Gemini, or ElevenLabs) and one of the 4 voices (2 female, 2 male), then click **Generate Voice**.
-  3. Listen to the audio player, try switching voices and clicking **Try Again**, then click **Approve Voice & Make Video →**!
+The instant preview is a temporary browser URL. Approval sends multipart form data so one request carries bytes and words. FastAPI assigns a random project ID and stores the image separately. config.py writes a temporary JSON file and replaces the old one under a lock. This avoids competing updates within one worker. Refreshing React loses the current step. Disk persistence alone does not create a resume screen.
 
-## Step 10: Build Screen 4 — Final Video Player & Download (`VideoStep.jsx`)
-- **What we built:** Added `generateVideo()` to `frontend/src/api.js`, created `frontend/src/components/VideoStep.jsx` with a clear loading banner, `<video>` player, one-click `.mp4` `Blob` download button, and **Make Another Ad** button, and connected it inside `frontend/src/App.jsx`.
-- **Why:** Completes the 4-screen website! Shows the shop owner a clear "working..." state while FFmpeg builds the video, plays the finished MP4, and saves it straight to their `Downloads` folder.
-- **How to test it:**
-  1. Walk through Steps 1 -> 2 -> 3 on `http://localhost:5173`.
-  2. Watch the blue "Building your video..." message while FFmpeg runs, then watch and hear your finished MP4 play automatically!
-  3. Click **Download Video (.mp4)** to verify the file downloads to your computer, and click **+ Make Another Ad** to start a fresh product.
+**Test** Try a blank line and then a JPG under 10 MB with "Blue notebook, 80 pages". Check that only approval sends the photo. Find the returned project_id in the Network response.
 
-## Step 11: Polish, Security (`.gitignore`), Documentation & GitHub Push
-- **What we built:** Added `.gitignore` (blocks `.env`, `venv/`, `node_modules/`, and generated local media from being uploaded to GitHub), `backend/.env.example` (safe template with placeholder text only), and `README.md` (full guide + tools table for submission).
-- **Why:** Keeps secret API keys private, keeps the GitHub repo clean and lightweight, and gives anyone (or your mentor) clear steps to run the project.
-- **How to test it:**
-  1. Run `git status` and confirm `backend/.env`, `venv/`, and `node_modules/` do NOT appear in the list of files to commit.
-  2. Test the full flow end-to-end with 3 different product photos and descriptions, and save the 3 sample MP4 videos for submission.
+### 3. Draft and length
+
+The target guides the prompt at 2.4 words per second. For 30 seconds that means about 72 words. The writer returns two fields, for example
+
+~~~json
+{"script":"Meet your new blue notebook.","overlay_lines":["Blue notebook","80 pages"]}
+~~~
+
+The API adds project_id and provider. _parse_ai_json removes code fences, parses JSON and rejects malformed or empty fields. Auto tries Gemini then Groq if available. Explicit choice restricts the request to one writer. Edits stay in React until approval, which invalidates earlier recordings and videos.
+
+**Test** Try each length, then edit a sentence and a caption. Approve and compare the Voice screen with your edit. If a provider is unavailable, check that explicit selection reports an error instead of silently switching.
+
+### 4. Voice
+
+VoiceStep divides the edited word count by 2.4 and rounds up. Only generating speech sends approved words to an engine. Edge is the default. No path automatically falls back to ElevenLabs. Previews are hosted static files, so an internet connection is required. The Google clips illustrate the named voices and may sound different from generated speech. Sources include [Edge samples](https://mail.seslimetin.com/ornek-sesler-data/), [Google voice samples](https://cloud.google.com/text-to-speech/docs/gemini-tts) and [ElevenLabs preview references](https://gist.github.com/betulsimsek/96a8b187eaeb5d2de158738738213aa9).
+
+FFprobe measures the actual MP3 or WAV. Only the current project's draft_audio can be approved. Selecting a different card clears the previous recording from the screen.
+
+**Test** Open each engine and count two female and two male cards. Play a preview and look for a static media GET with no generation POST. Generate Edge speech, compare estimated and recorded seconds, switch cards, regenerate and approve.
+
+### 5. Video and deployment
+
+FastAPI returns HTTP 202 and a jobId immediately. The single background encoder reads approved filenames. React polls once per second. FFmpeg fits the whole photo into a motion area, animates a small zoom and pan, then adds a separate 120-pixel strip. Each caption gets an equal share of the audio duration. This is approximate timing without word alignment. H.264 video and AAC narration go into a 1280 by 720 MP4. The output becomes final_video only on approval.
+
+Docker builds React once. FastAPI registers APIs and media routes before mounting dist at the root so the frontend cannot hide /health. Each restart clears the job dictionary. See README for the Render checks and storage limits.
+
+**Test** Use a tall photo, then a wide one. Watch all edges and the text strip, listen to the ending, retry and download the approved preview. Compare the preview filename to the final approval response request.
+
+## Request journey for every control
+
+Component names below refer to frontend/src/components. The middle function is in frontend/src/api.js. Backend handlers live in backend/main.py unless a service is named.
+
+| Control | Journey |
+| --- | --- |
+| Choose file | UploadStep.handlePhotoChange creates an object URL locally |
+| Upload Try Again | UploadStep inline reset revokes the URL and clears input |
+| Approve & Continue | UploadStep.handleSubmit -> uploadProduct -> POST /upload -> upload_product -> config.save_projects -> App.onComplete |
+| Writer and length | ScriptStep.setWriter and setSeconds update local choices for the next generation |
+| Generate Script / Try Again | ScriptStep.loadNewScript -> generateScript -> POST /script/generate/{id} -> create_script -> script_service.generate_ad_script -> _call_gemini or _call_groq -> _parse_ai_json |
+| Edit words and captions | ScriptStep.setScript and setOverlayLines change the local draft |
+| Approve Script | ScriptStep.handleApprove -> approveScript -> POST /script/approve -> approve_script -> App.onComplete |
+| Load / Retry voices | VoiceStep.loadCatalog -> fetchVoiceOptions -> GET /voice/options -> get_voice_options |
+| Engine / card | VoiceStep.handleProviderChange -> choose, or choose directly |
+| Sample play / pause | VoiceStep native audio controls -> voice.sample static file, no provider API |
+| Generate Voice / Try Again | VoiceStep.handleGenerateVoice -> generateVoice -> POST /voice/generate -> create_voice -> voice_service.generate_voice -> selected _tts function -> video_service.audio_seconds |
+| Play recording | VoiceStep native audio -> GET /storage/audio/{file} |
+| Approve Voice & Make Video | VoiceStep.handleApprove -> approveVoice -> POST /voice/approve -> approve_voice -> App.onComplete -> VideoStep.runBuild |
+| Automatic build / Try Again | VideoStep.runBuild -> generateVideo -> POST /video/generate/{id} -> create_video -> render -> video_service.build_ad_video. pollVideo -> GET /video/jobs/{jobId} -> job_status |
+| Play / seek | VideoStep native controls -> GET /storage/videos/{file} |
+| Approve Video | VideoStep.handleApprove -> approveVideo -> POST /video/approve/{id} -> approve_video |
+| Download MP4 | VideoStep download link -> GET the same MP4 |
+| Make Another Ad | VideoStep.onRestart -> App inline callback resets project and step |
+| GitHub / LinkedIn | App footer anchors open external profiles in new tabs |
+
+## Test checklist
+
+- [ ] Run backend/smoke_test.py as shown in README. Expect a 3-second H.264/AAC file and a success message. It uses a tone and simulated provider replies and cleans up its test media.
+- [ ] Run the five tests above in order. Check the sidebar changes from upcoming to current to done.
+- [ ] Retry every stage. Check that no unapproved script or different recording reaches the MP4.
+- [ ] Test missing credentials, an invalid photo, interrupted backend and unavailable preview host. Expect a useful error and a retry route.
+- [ ] Confirm a fresh ad starts empty. Verify the footer on all four screens and the Download MP4 file in a separate player.
+- [ ] After deployment repeat the live flow and confirm the Render checks in README.
+
+## Ten quiz questions
+
+1. Where does 127.0.0.1 point in a visitor's browser?
+2. Why does Vite proxy media as well as /health?
+3. Why does a photo upload use FormData?
+4. Which value connects the photo to the approved script?
+5. What should Auto do when Gemini returns an empty script?
+6. Why should editing approved text invalidate a recording?
+7. How many words does the prompt target for 45 seconds?
+8. Which network request distinguishes a preview from real synthesis?
+9. Why does the encoder use FFprobe instead of the requested duration?
+10. What breaks if two independent workers own separate job dictionaries?
+
+## Final tracked file tree
+
+~~~text
+ai-ad-maker/
+  .dockerignore                 Docker context allowlist
+  .gitignore                    Secret, dependency and output exclusions
+  Dockerfile                    React build and Python runtime
+  LEARNING_NOTES.md             This walkthrough
+  README.md                     Setup and deployment
+  render.yaml                   One web service
+  backend/
+    .env.example                Existing credential template
+    config.py                   Storage paths, lock and JSON helpers
+    main.py                     Routes, approvals and queue
+    requirements.txt            Python dependencies
+    smoke_test.py               Offline workflow checks
+    services/
+      script_service.py         Writer selection and parsing
+      video_service.py          FFprobe and FFmpeg
+      voice_service.py          Voice catalog, samples and synthesis
+  frontend/
+    index.html                  Page shell
+    package.json                Scripts and packages
+    package-lock.json           Resolved package versions
+    vite.config.js              React, Tailwind and local proxy
+    src/
+      App.jsx                   Progress, health and footer
+      api.js                    HTTP calls and polling
+      index.css                 Shared responsive styles
+      main.jsx                  React entry point
+      components/
+        ScriptStep.jsx          Editable script and captions
+        UploadStep.jsx          Photo preview and upload
+        VideoStep.jsx           Job status, player and download
+        VoiceStep.jsx           Voice cards and timing
+~~~
+
+The two npm JSON files must remain valid JSON, which has no comment syntax. Their roles are explained above. Generated storage, dependencies and build output are deliberately excluded.

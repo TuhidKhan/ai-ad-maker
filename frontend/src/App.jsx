@@ -41,7 +41,7 @@ export default function App() {
           {STEPS.map((label,i) => (
             <div key={label} aria-current={step===i+1 ? "step" : undefined}
               className={"step " + (step>i+1 ? "done" : step===i+1 ? "active" : "")}>
-              <span>{step>i+1 ? "?" : i+1}</span>{label}
+              <span>{step>i+1 ? "\u2713" : i+1}</span>{label}
             </div>
           ))}
         </nav>
@@ -83,6 +83,12 @@ export default function App() {
         )}
       </section>
       </div>
+      {/* Shared footer stays visible when a step changes. */}
+      <footer className="flex flex-wrap gap-4 mt-12 py-6 text-sm text-gray-500 border-t border-gray-200">
+        Developed by Tuhid Khan
+        <a className="hover:text-indigo-600" href="https://github.com/TuhidKhan" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a className="hover:text-indigo-600" href="https://www.linkedin.com/in/tuhid-khan/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+      </footer>
     </main>
   );
 }

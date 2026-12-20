@@ -1,0 +1,26 @@
+# fastapi builds our backend server and API URLs (endpoints).
+# Why: It makes writing clean Python servers fast and gives us a free test page (/docs).
+fastapi
+
+# uvicorn is the engine that actually runs our FastAPI server on our computer.
+# Why: FastAPI writes the rules, and Uvicorn listens for incoming web requests.
+uvicorn
+
+# python-multipart lets FastAPI unpack uploaded files (photos) and form text together.
+# Why: Without this helper, FastAPI cannot accept photo uploads from a browser.
+python-multipart
+
+# google-genai connects our backend to Google's free Gemini AI models.
+# Why: We send the product description to Gemini and get back a marketing script.
+google-genai
+
+# python-dotenv loads secret API keys from backend/.env into memory safely.
+# Why: Keeps private keys out of our Python code files.
+python-dotenv
+
+# edge-tts generates natural Microsoft neural voices for free with no API key.
+# Why: Lets us create unlimited MP3 voiceovers while testing and learning.
+edge-tts
+
+
+

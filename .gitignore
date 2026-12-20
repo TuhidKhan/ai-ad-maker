@@ -1,0 +1,28 @@
+# Secret API keys — NEVER upload .env to GitHub!
+.env
+backend/.env
+*.env
+
+# Python virtual environment and cache files
+venv/
+backend/venv/
+__pycache__/
+*.py[cod]
+
+# Generated local user files (uploads, voice audio, rendered videos, local DB)
+backend/storage/uploads/*
+backend/storage/audio/*
+backend/storage/videos/*
+backend/storage/projects.json
+!backend/storage/uploads/.gitkeep
+!backend/storage/audio/.gitkeep
+!backend/storage/videos/.gitkeep
+
+# Node / React packages and build output
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db

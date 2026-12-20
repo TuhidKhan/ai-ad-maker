@@ -1,5 +1,5 @@
 from pathlib import Path
-import re
+import textwrap
 import shutil
 import subprocess
 import uuid
@@ -15,15 +15,16 @@ def _find_ffmpeg() -> str:
     return path
 
 
-def _get_audio_seconds(ffmpeg_bin: str, audio_path: Path) -> float:
-    # Ask FFmpeg how many seconds long the approved voice file is.
-    # Why: The PDF requires the photo zoom movement to match the exact voice length.
-    proc = subprocess.run([ffmpeg_bin, "-i", str(audio_path)], capture_output=True, text=True)
-    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", proc.stderr)
-    if not match:
-        return 12.0
-    h, m, s = int(match.group(1)), int(match.group(2)), float(match.group(3))
-    return max(4.0, h * 3600 + m * 60 + s)
+def audio_seconds(audio_path: Path) -> float:
+    """Measure the saved file so captions finish with the actual voice."""
+    result = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=nw=1:nk=1", str(audio_path)
+    ], timeout=15)
+    seconds = float(result)
+    if not 0 < seconds < 600:
+        raise ValueError("Invalid recording length")
+    return seconds
 
 
 def _prepare_local_font() -> str:
@@ -31,10 +32,10 @@ def _prepare_local_font() -> str:
     # Why: A simple filename avoids Windows "C:" colon bugs inside FFmpeg's drawtext filter.
     local_font = config.VIDEOS_DIR / "_font.ttf"
     if not local_font.exists():
-        win_font = Path("C:/Windows/Fonts/arialbd.ttf")
-        if not win_font.exists():
-            win_font = Path("C:/Windows/Fonts/arial.ttf")
-        shutil.copy(win_font, local_font)
+        # Use the Windows font locally and Debian DejaVu on Render.
+        fonts = [Path("C:/Windows/Fonts/arialbd.ttf"), Path("C:/Windows/Fonts/arial.ttf"),
+                 Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")]
+        shutil.copy(next(font for font in fonts if font.exists()), local_font)
     return "_font.ttf"
 
 
@@ -44,19 +45,19 @@ def build_ad_video(project_id: str, photo_filename: str, audio_filename: str, ov
     ffmpeg_bin = _find_ffmpeg()
     photo_path = config.UPLOADS_DIR / photo_filename
     audio_path = config.AUDIO_DIR / audio_filename
-    duration = _get_audio_seconds(ffmpeg_bin, audio_path)
+    duration = audio_seconds(audio_path)
     frames = int(duration * 25) + 12
 
     # Fit any photo shape cleanly into 1280x720 HD, upscale 2x for jitter-free motion, then slowly zoom in.
+    # Leave a safety margin for motion, then add a separate 120px caption strip.
     filters = [
-        "scale=1280:720:force_original_aspect_ratio=decrease",
-        "pad=1280:720:(ow-iw)/2:(oh-ih)/2:black",
-        "scale=2560:1440",
-        f"zoompan=z='min(zoom+0.0007,1.18)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1280x720:fps=25",
+        "scale=1152:540:force_original_aspect_ratio=decrease",
+        "pad=1280:600:(ow-iw)/2:(oh-ih)/2:0x181825",
+        "scale=2560:1200",
+        f"zoompan=z='1+0.08*on/{frames}':x='(iw-iw/zoom)*(0.4+0.2*on/{frames})':"
+        f"y='(ih-ih/zoom)/2':d={frames}:s=1280x600:fps=25",
+        "pad=1280:720:0:0:0x10101f,setsar=1",
     ]
-
-    # Divide the video time evenly across our short captions and show them in a neat bottom bar.
-    # Why bottom bar: Easy to read at a comfortable pace and never covers the product in the center.
     clean_lines = [line.strip() for line in overlay_lines if line.strip()]
     temp_files = []
     if clean_lines:
@@ -65,13 +66,13 @@ def build_ad_video(project_id: str, photo_filename: str, audio_filename: str, ov
         for i, text in enumerate(clean_lines):
             cap_name = f"cap_{project_id}_{i}.txt"
             cap_file = config.VIDEOS_DIR / cap_name
-            cap_file.write_text(text, encoding="utf-8")
+            cap_file.write_text(textwrap.fill(text, width=30), encoding="utf-8")
             temp_files.append(cap_file)
             start, end = round(i * slot, 2), round((i + 1) * slot, 2)
             filters.append(
                 f"drawtext=fontfile={font_name}:textfile={cap_name}:expansion=none:"
-                f"fontcolor=white:fontsize=40:box=1:boxcolor=black@0.65:boxborderw=18:"
-                f"x=(w-text_w)/2:y=h-115:enable='between(t,{start},{end})'"
+                f"fontcolor=white:fontsize=34:line_spacing=6:"
+                f"x=(w-text_w)/2:y=660-text_h/2:enable='gte(t,{start})*lt(t,{end})'"
             )
 
     out_name = f"{project_id}_{uuid.uuid4().hex[:6]}.mp4"
@@ -81,11 +82,11 @@ def build_ad_video(project_id: str, photo_filename: str, audio_filename: str, ov
         "-i", str(audio_path),
         "-vf", ",".join(filters),
         "-c:v", "libx264", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-shortest",
+        "-c:a", "aac", "-t", str(duration), "-preset", "veryfast", "-threads", "2", "-movflags", "+faststart",
         out_name,
     ]
     try:
-        res = subprocess.run(cmd, cwd=str(config.VIDEOS_DIR), capture_output=True, text=True)
+        res = subprocess.run(cmd, cwd=str(config.VIDEOS_DIR), capture_output=True, text=True, errors="replace", timeout=360)
         if res.returncode != 0:
             raise RuntimeError(res.stderr[-400:])
         return out_name

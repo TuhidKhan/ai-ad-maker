@@ -1,0 +1,14 @@
+# Only send source files to Docker. Keep secrets and local output out.
+**
+!backend/
+!backend/*.py
+!backend/services/
+!backend/services/*.py
+!backend/requirements.txt
+!frontend/
+!frontend/package*.json
+!frontend/index.html
+!frontend/vite.config.js
+!frontend/src/
+!frontend/src/**
+**/.env*

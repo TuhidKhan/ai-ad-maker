@@ -1,4 +1,5 @@
 import json
+import asyncio
 import os
 import urllib.request
 import uuid
@@ -33,6 +34,23 @@ VOICE_CATALOG = {
         {"id": "nPczCjzI2devNBz1zQrb", "name": "Brian", "gender": "male"},
     ],
 }
+
+
+# Static recordings only. No synthesis or API requests on preview.
+for voice in VOICE_CATALOG["edge"]:
+    voice["sample"] = "https://mail.seslimetin.com/ornek-sesler-data/" + voice["id"] + ".mp3"
+for voice in VOICE_CATALOG["gemini"]:
+    name = voice["name"].lower().replace("aoede", "aoeda")
+    voice["sample"] = f"https://docs.cloud.google.com/static/text-to-speech/docs/audio/chirp3-hd-{name}.wav"
+clips = {
+    "Rachel": "df6788f9-5c96-470d-8312-aab3b3d8f50a",
+    "Sarah": "941b779e-c2ad-48d4-bddb-28d1a68fa27e",
+    "Adam": "38a69695-2ca9-4b9e-b9ec-f07ced494a58",
+    "Brian": "2dd3e72c-4fd3-42f1-93ea-abc5d4e5aa1d",
+}
+for voice in VOICE_CATALOG["elevenlabs"]:
+    voice["sample"] = ("https://storage.googleapis.com/eleven-public-prod/premade/voices/"
+                       + voice["id"] + "/" + clips[voice["name"]] + ".mp3")
 
 
 async def _tts_edge(text: str, voice_id: str, filename: str) -> str:
@@ -103,6 +121,8 @@ async def generate_voice(project_id: str, text: str, provider: str = "edge", voi
     if provider not in VOICE_CATALOG:
         raise ValueError("Provider must be 'edge', 'gemini', or 'elevenlabs'.")
     valid_ids = [v["id"] for v in VOICE_CATALOG[provider]]
+    if voice_id and voice_id not in valid_ids:
+        raise ValueError("Unknown voice")
     chosen_voice = voice_id if voice_id in valid_ids else valid_ids[0]
     ext = ".wav" if provider == "gemini" else ".mp3"
     filename = f"{project_id}_{uuid.uuid4().hex[:6]}{ext}"
@@ -110,5 +130,5 @@ async def generate_voice(project_id: str, text: str, provider: str = "edge", voi
     if provider == "edge":
         return await _tts_edge(text, chosen_voice, filename)
     if provider == "gemini":
-        return _tts_gemini(text, chosen_voice, filename)
-    return _tts_elevenlabs(text, chosen_voice, filename)
+        return await asyncio.to_thread(_tts_gemini, text, chosen_voice, filename)
+    return await asyncio.to_thread(_tts_elevenlabs, text, chosen_voice, filename)

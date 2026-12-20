@@ -1,6 +1,8 @@
 # Path grabs file extensions (like ".jpg"); uuid makes unique IDs for each ad project.
 from pathlib import Path
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from typing import Literal
 
 # FastAPI builds the server; File, Form, and UploadFile accept photo + text uploads;
 # HTTPException sends clean error messages when bad input is sent.
@@ -14,7 +16,7 @@ from pydantic import BaseModel
 
 import config
 from services.script_service import generate_ad_script
-from services.video_service import build_ad_video
+from services.video_service import build_ad_video, audio_seconds
 from services.voice_service import VOICE_CATALOG, generate_voice
 
 app = FastAPI(title="AI Ad Maker Backend")
@@ -24,13 +26,17 @@ app = FastAPI(title="AI Ad Maker Backend")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["*"],
+    # Vite normally proxies these. Allow direct local testing too.
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):51[0-9]{2}",
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
 # Expose backend/storage at /storage so the browser audio & video players can stream saved files.
 # Why: Without mounting this folder, the website cannot play the generated MP3 or MP4 files.
-app.mount("/storage", StaticFiles(directory=str(config.STORAGE_DIR)), name="storage")
+# Only exported recordings and videos should be public, never projects.json.
+for folder in ("audio", "videos"):
+    app.mount("/storage/" + folder, StaticFiles(directory=config.STORAGE_DIR / folder), name=folder)
 
 
 @app.get("/health")
@@ -38,7 +44,7 @@ def health_check():
     return {
         "status": "ok",
         "message": "AI Ad Maker backend is running!",
-        "storage_folder": str(config.STORAGE_DIR),
+
     }
 
 
@@ -52,38 +58,45 @@ async def upload_product(
     # Remove extra spaces at the start/end and check that the shop owner typed something.
     # Why: The AI cannot write a good script if the product description is blank.
     clean_description = description.strip()
+    if len(clean_description) > 500:
+        raise HTTPException(400, "Keep the description under 500 characters.")
     if not clean_description:
         raise HTTPException(status_code=400, detail="Product description cannot be empty.")
 
-    # Check that the uploaded file is really an image (like image/jpeg or image/png).
+    # Check that the browser reports an image (like image/jpeg or image/png).
     # Why: FFmpeg later expects a picture, so uploading a PDF or text file would break video making.
     if not photo.content_type or not photo.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Uploaded file must be an image.")
 
-    # Create a short 8-character unique project ID (for example: "a1b2c3d4").
+    # Create a random project ID so separate ads have separate files.
     # Why: If two people upload "shoe.jpg", unique IDs stop the second photo from overwriting the first.
-    project_id = uuid.uuid4().hex[:8]
+    project_id = uuid.uuid4().hex
     extension = Path(photo.filename or "photo.jpg").suffix.lower() or ".jpg"
+    if extension not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(400, "Choose a JPG, PNG or WebP photo.")
     saved_filename = f"{project_id}{extension}"
 
     # Read the uploaded image bytes and save them inside backend/storage/uploads/.
     # Why: Uploaded files live in temporary memory first; we must write them to disk to keep them.
-    photo_bytes = await photo.read()
+    photo_bytes = await photo.read(10_000_001)
+    if not 0 < len(photo_bytes) <= 10_000_000:
+        raise HTTPException(400, "Choose a photo under 10 MB.")
     (config.UPLOADS_DIR / saved_filename).write_bytes(photo_bytes)
 
     # Save this new project's details into projects.json, leaving later steps as None for now.
     # Why: Later endpoints (script, voice, video) will look up this project_id to know which photo and text to use.
-    projects = config.load_projects()
-    projects[project_id] = {
-        "project_id": project_id,
-        "description": clean_description,
-        "photo_filename": saved_filename,
-        "approved_script": None,
-        "overlay_lines": [],
-        "approved_audio": None,
-        "final_video": None,
-    }
-    config.save_projects(projects)
+    with config.lock:
+        projects = config.load_projects()
+        projects[project_id] = {
+            "project_id": project_id,
+            "description": clean_description,
+            "photo_filename": saved_filename,
+            "approved_script": None,
+            "overlay_lines": [],
+            "approved_audio": None,
+            "final_video": None,
+        }
+        config.save_projects(projects)
 
     return projects[project_id]
 
@@ -99,12 +112,12 @@ class ApproveScriptRequest(BaseModel):
 # Generates (or re-generates on "Try Again") a script for a saved project_id.
 # Why: Does NOT overwrite approved_script yet, so the shop owner can preview first.
 @app.post("/script/generate/{project_id}")
-def create_script(project_id: str):
+def create_script(project_id: str, provider: Literal["auto", "gemini", "groq"] = "auto", seconds: Literal["15","30","45","60"] = "15"):
     projects = config.load_projects()
     if project_id not in projects:
         raise HTTPException(status_code=404, detail="Project ID not found.")
     try:
-        result = generate_ad_script(projects[project_id]["description"])
+        result = generate_ad_script(projects[project_id]["description"], provider, int(seconds))
         return {"project_id": project_id, **result}
     except Exception as err:
         raise HTTPException(status_code=500, detail=f"Script generation failed: {err}")
@@ -114,15 +127,22 @@ def create_script(project_id: str):
 # Why: Guarantees the voice and video steps use the exact words the shop owner agreed to.
 @app.post("/script/approve")
 def approve_script(payload: ApproveScriptRequest):
-    projects = config.load_projects()
-    if payload.project_id not in projects:
-        raise HTTPException(status_code=404, detail="Project ID not found.")
-    if not payload.script.strip():
-        raise HTTPException(status_code=400, detail="Approved script cannot be empty.")
+    with config.lock:
+        projects = config.load_projects()
+        if payload.project_id not in projects:
+            raise HTTPException(status_code=404, detail="Project ID not found.")
+        if not payload.script.strip():
+            raise HTTPException(status_code=400, detail="Approved script cannot be empty.")
 
-    projects[payload.project_id]["approved_script"] = payload.script.strip()
-    projects[payload.project_id]["overlay_lines"] = payload.overlay_lines
-    config.save_projects(projects)
+        if len(payload.script)>2000 or not 1 <= len(payload.overlay_lines) <= 6 or any(
+            not line.strip() or len(line)>50 or len(line.splitlines())>1 for line in payload.overlay_lines
+        ):
+            raise HTTPException(400, "Use 1-6 short captions of up to 50 characters each.")
+        # A new script invalidates older recordings.
+        projects[payload.project_id].update(approved_audio=None, draft_audio=None, draft_video=None, final_video=None)
+        projects[payload.project_id]["approved_script"] = payload.script.strip()
+        projects[payload.project_id]["overlay_lines"] = payload.overlay_lines
+        config.save_projects(projects)
     return projects[payload.project_id]
 
 
@@ -158,56 +178,106 @@ async def create_voice(payload: GenerateVoiceRequest):
         filename = await generate_voice(
             payload.project_id, project["approved_script"], payload.provider, payload.voice_id
         )
+        duration = round(audio_seconds(config.AUDIO_DIR / filename), 2)
+        with config.lock:
+            current = config.load_projects()
+            if current[payload.project_id]["approved_script"] != project["approved_script"]:
+                raise ValueError("Script changed")
+            current[payload.project_id]["draft_audio"] = filename
+            config.save_projects(current)
         return {
             "project_id": payload.project_id,
+            "duration": duration,
             "audio_filename": filename,
             "audio_url": f"/storage/audio/{filename}",
         }
     except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Voice generation failed: {err}")
+        raise HTTPException(status_code=500, detail="Could not record. Check your connection, selected voice key or quota, and FFprobe.")
 
 
 # Locks in the chosen voice file ONLY after the shop owner listens and clicks "Approve".
-# Why: Ensures Step 5 (FFmpeg video) uses the exact voice recording the shop owner liked.
+# Why: Ensures Step 4 (FFmpeg video) uses the exact voice recording the shop owner liked.
 @app.post("/voice/approve")
 def approve_voice(payload: ApproveVoiceRequest):
-    projects = config.load_projects()
-    if payload.project_id not in projects:
-        raise HTTPException(status_code=404, detail="Project ID not found.")
-    if not (config.AUDIO_DIR / payload.audio_filename).exists():
-        raise HTTPException(status_code=404, detail="Audio file not found on server.")
+    with config.lock:
+        projects = config.load_projects()
+        if payload.project_id not in projects:
+            raise HTTPException(status_code=404, detail="Project ID not found.")
+        if projects[payload.project_id].get("draft_audio") != payload.audio_filename:
+            raise HTTPException(409, "Generate a fresh recording for this script.")
+        projects[payload.project_id].update(final_video=None, draft_video=None)
+        if not (config.AUDIO_DIR / payload.audio_filename).exists():
+            raise HTTPException(status_code=404, detail="Audio file not found on server.")
 
-    projects[payload.project_id]["approved_audio"] = payload.audio_filename
-    config.save_projects(projects)
+        projects[payload.project_id]["approved_audio"] = payload.audio_filename
+        config.save_projects(projects)
     return projects[payload.project_id]
 
 
 # Combines the uploaded photo, approved captions, and approved voice into the final MP4 video.
 # Why: Completes our backend pipeline using only the exact items the shop owner approved.
-@app.post("/video/generate/{project_id}")
-def create_video(project_id: str):
-    projects = config.load_projects()
-    project = projects.get(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project ID not found.")
-    if not project.get("approved_script") or not project.get("approved_audio"):
-        raise HTTPException(status_code=400, detail="Approve both script and voice before building video.")
+# A single encoder avoids competing for memory on small servers.
+pool = ThreadPoolExecutor(max_workers=1)
+jobs = {}
+
+
+def render(job_id, project):
+    jobs[job_id] = {"status": "running", "message": "Animating the photo and adding captions and voice..."}
     try:
-        video_filename = build_ad_video(
-            project_id,
-            project["photo_filename"],
-            project["approved_audio"],
-            project.get("overlay_lines", []),
-        )
-        projects[project_id]["final_video"] = video_filename
+        pid = project["project_id"]
+        filename = build_ad_video(pid, project["photo_filename"], project["approved_audio"], project["overlay_lines"])
+        with config.lock:
+            projects = config.load_projects()
+            if projects[pid]["approved_audio"] != project["approved_audio"]:
+                raise ValueError("Approval changed")
+            projects[pid]["draft_video"] = filename
+            config.save_projects(projects)
+        jobs[job_id] = {"status": "done", "video_filename": filename,
+                        "video_url": "/storage/videos/" + filename}
+    except Exception:
+        jobs[job_id] = {"status": "failed", "message": "Render failed. Check the photo, approvals, FFmpeg and fonts."}
+
+
+@app.post("/video/generate/{project_id}", status_code=202)
+def create_video(project_id: str):
+    project = config.load_projects().get(project_id)
+    if not project or not project.get("approved_audio"):
+        raise HTTPException(400, "Approve your voice first.")
+    with config.lock:
+        # Bound history and queue size on this single-process demo.
+        for key in list(jobs):
+            if len(jobs) < 100:
+                break
+            if jobs[key]["status"] in ("done", "failed"):
+                jobs.pop(key)
+        if len(jobs) >= 100:
+            raise HTTPException(429, "Render queue full. Try later.")
+        job_id = uuid.uuid4().hex
+        jobs[job_id] = {"status": "queued", "message": "Waiting for the encoder..."}
+        pool.submit(render, job_id, project)
+    return {"jobId": job_id}
+
+
+@app.get("/video/jobs/{job_id}")
+def job_status(job_id: str):
+    if job_id not in jobs:
+        raise HTTPException(404, "Job expired. Try again.")
+    return jobs[job_id]
+
+
+@app.post("/video/approve/{project_id}")
+def approve_video(project_id: str, filename: str):
+    with config.lock:
+        projects = config.load_projects()
+        project = projects.get(project_id)
+        if not project or project.get("draft_video") != filename:
+            raise HTTPException(409, "Preview changed. Render again.")
+        project["final_video"] = filename
         config.save_projects(projects)
-        return {
-            "project_id": project_id,
-            "video_filename": video_filename,
-            "video_url": f"/storage/videos/{video_filename}",
-        }
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Video build failed: {err}")
+    return {"approved": True}
 
 
-
+# Mount last so the frontend never intercepts a real API or media route.
+dist = config.BASE_DIR.parent / "frontend" / "dist"
+if (dist / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

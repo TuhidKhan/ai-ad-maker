@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BACKEND_URL, generateVideo } from "../api.js";
+import { BACKEND_URL, generateVideo, pollVideo, approveVideo } from "../api.js";
 
 export default function VideoStep({ project, onRestart }) {
   const [videoUrl, setVideoUrl] = useState("");
@@ -8,11 +8,17 @@ export default function VideoStep({ project, onRestart }) {
   const [error, setError] = useState("");
 
   // Start building the final MP4 automatically when Screen 4 opens.
+  const [message,setMessage] = useState("");
+  const [approved,setApproved] = useState(false);
   async function runBuild() {
     setLoading(true);
     setError("");
     try {
-      const data = await generateVideo(project.project_id);
+      setMessage("Preparing the video...");
+      setVideoUrl("");
+      setApproved(false);
+      const {jobId} = await generateVideo(project.project_id);
+      const data = await pollVideo(jobId,setMessage);
       setVideoUrl(`${BACKEND_URL}${data.video_url}`);
       setVideoFilename(data.video_filename);
     } catch (err) {
@@ -26,50 +32,28 @@ export default function VideoStep({ project, onRestart }) {
     runBuild();
   }, [project.project_id]);
 
-  // Download the MP4 directly to the user's computer instead of opening a new browser tab.
-  // Why Blob: Browsers ignore the HTML "download" attribute across different ports (5173 vs 8000).
-  async function handleDownload() {
-    const res = await fetch(videoUrl);
-    const blob = await res.blob();
-    const localUrl = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = localUrl;
-    link.download = videoFilename || `ad_${project.project_id}.mp4`;
-    link.click();
-    URL.revokeObjectURL(localUrl);
+  // Saving approval unlocks a same-origin download of the previewed file.
+  async function handleApprove() {
+    try {
+      await approveVideo(project.project_id,videoFilename);
+      setApproved(true);
+      setError("");
+    } catch(err) { setError(err.message); }
   }
 
   return (
     <div>
-      <h2>Step 4: Your Finished Advertisement Video</h2>
-
-      {/* Clear working message required by the PDF so the screen never looks frozen */}
-      {loading && (
-        <p style={{ background: "#eff6ff", padding: "16px", borderRadius: "8px", fontWeight: 600 }}>
-          ⏳ Building your video... Adding smooth zoom, timed captions, and voiceover (about 5–10 seconds)...
-        </p>
-      )}
-
-      {!loading && videoUrl && (
-        <div>
-          <video controls autoPlay src={videoUrl} style={{ width: "100%", borderRadius: "10px", marginTop: "8px" }} />
-          <div className="btn-row">
-            <button type="button" className="btn-primary" onClick={handleDownload}>
-              ⬇ Download Video (.mp4)
-            </button>
-            <button type="button" className="btn-secondary" onClick={onRestart}>
-              + Make Another Ad
-            </button>
-          </div>
-        </div>
-      )}
-
-      {error && (
-        <div>
-          <p className="error">{error}</p>
-          <button type="button" className="btn-secondary" onClick={runBuild}>Retry Video Build</button>
-        </div>
-      )}
+      <h2>Review your ad</h2>
+      {loading && <div role="status"><div className="skeleton"/><p>{message}</p></div>}
+      {videoUrl && <video className="aspect-video w-full rounded-xl bg-black" controls playsInline src={videoUrl} />}
+      {error && <p role="alert" className="error">{error}</p>}
+      {!loading && <div className="btn-row">
+        <button className="btn-secondary" onClick={onRestart}>Make Another Ad</button>
+        <button className="btn-secondary" onClick={runBuild}>Try Again</button>
+        {videoUrl && (approved
+          ? <a className="download btn-primary" download={videoFilename} href={videoUrl}>Download MP4</a>
+          : <button className="btn-primary" onClick={handleApprove}>Approve Video</button>)}
+      </div>}
     </div>
   );
 }

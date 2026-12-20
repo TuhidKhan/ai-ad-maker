@@ -1,89 +1,49 @@
 # AI Ad Maker for Small Shops
 
-A web app that turns **one product photo** and **one short line of text** into a finished advertisement video with a marketing script, natural voiceover, smooth zoom motion, and timed on-screen captions.
+One photo and a short description become a narrated 720p MP4. Read [the learning guide](LEARNING_NOTES.md) alongside the code. The app is a single-worker learning demo. Anyone who can reach it can use its configured providers. Limit access and provider spend before sharing publicly.
 
-The shop owner stays in control at every step with **Approve** and **Try Again** buttons.
+## Windows PowerShell
 
-## Features
-1. **Upload Step:** Upload a product photo (with instant preview) and type a one-line product description.
-2. **Script Step:** Generates a catchy marketing script and 3 short on-screen captions using **Google Gemini** (`gemini-2.5-flash`), with automatic fallback to **Groq** (`llama-3.3-70b-versatile`). Approve or regenerate until happy.
-3. **Voice Step:** Switch between **3 voice providers** (`edge`, `gemini`, `elevenlabs`), each with **2 female and 2 male voices** (12 voices total). Listen in the browser, regenerate freely, and approve.
-4. **Video Step:** Uses **FFmpeg** to create a 1280x720 MP4 with smooth slow zoom, timed bottom captions (without covering the product), and the approved voiceover. Watch and download as `.mp4`.
+Use a clean working tree in your existing repository. If you have local changes, save them first.
 
-## Tools & Models Chosen
-| Job | Main Tool | Backup / Alternative | Why |
-| --- | --- | --- | --- |
-| Frontend | React + Vite | Plain HTML/CSS/JS | Fast, clean 4-screen interactive UI |
-| Backend | Python + FastAPI | Python + Flask | Simple API structure with built-in `/docs` tester |
-| Script AI | Google Gemini (`gemini-2.5-flash`) | Groq (`llama-3.3-70b-versatile`) | Free tiers, fast, natural marketing text |
-| Voice AI (TTS) | Microsoft Edge TTS (`edge-tts`) | Gemini TTS & ElevenLabs | Switchable in app; Edge needs no API key or quota |
-| Video Maker | FFmpeg (`zoompan` + `drawtext`) | MoviePy | Free, local, no watermark, full timing control |
-| Storage | Local folders + `projects.json` | SQLite | Zero setup; keeps exact approved assets |
+~~~powershell
+git fetch origin upgrade
+git switch upgrade
+git pull --ff-only origin upgrade
+git branch --show-current
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+npm.cmd --prefix frontend ci
+ffmpeg -version
+ffprobe -version
+~~~
 
-## Project Structure
-```text
-ai-ad-maker/
-├── backend/
-│   ├── main.py              # FastAPI endpoints, CORS, static /storage mount
-│   ├── config.py            # Folder paths and projects.json helpers
-│   ├── requirements.txt     # Python dependencies
-│   └── services/
-│       ├── script_service.py # Gemini + Groq fallback script generation
-│       ├── voice_service.py  # Edge, Gemini, ElevenLabs TTS (12 voices)
-│       └── video_service.py  # FFmpeg zoom, captions, and MP4 rendering
-├── frontend/
-│   ├── index.html
-│   ├── package.json
-│   ├── vite.config.js
-│   └── src/
-│       ├── main.jsx
-│       ├── App.jsx          # 4-step workflow controller
-│       ├── api.js           # Backend fetch helpers
-│       ├── index.css        # Clean responsive styles
-│       └── components/
-│           ├── UploadStep.jsx
-│           ├── ScriptStep.jsx
-│           ├── VoiceStep.jsx
-│           └── VideoStep.jsx
-├── LEARNING_NOTES.md
-├── .gitignore
-└── README.md
-```
+If Git cannot find the local branch, run `git switch --track origin/upgrade` after fetching. For a fresh copy use `git clone --single-branch -b upgrade https://github.com/TuhidKhan/ai-ad-maker.git` and `Set-Location ai-ad-maker` instead of fetching and switching.
 
-## How to Run Locally
+Use Python 3.12+ and Node 24. If the media tools are missing, run `winget install --id Gyan.FFmpeg.Essentials --exact` and reopen PowerShell. Confirm both version commands work. Use your existing backend credentials. At least one of GEMINI_API_KEY or GROQ_API_KEY is needed for a live draft. Edge uses an online service without an API key. Gemini voice uses GEMINI_API_KEY. ElevenLabs needs ELEVENLABS_API_KEY only if selected. Do not put keys in React or Git.
 
-### Prerequisites
-- **Python 3.10+**
-- **Node.js 18+**
-- **FFmpeg** (`winget install Gyan.FFmpeg` on Windows, then restart terminal)
+### Terminal one, from the repository root
 
-### 1. Configure Environment Variables
-Create `backend/.env` and add your API keys:
-```env
-GEMINI_API_KEY=your_gemini_key
-GROQ_API_KEY=your_groq_key
-ELEVENLABS_API_KEY=your_elevenlabs_key
-```
+~~~powershell
+.\.venv\Scripts\python.exe backend\smoke_test.py
+.\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 18123 --reload
+~~~
 
-### 2. Start Backend (Terminal 1)
-```powershell
-cd backend
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn main:app --reload
-```
-Backend runs at `http://127.0.0.1:8000` (API docs at `http://127.0.0.1:8000/docs`).
+### Terminal two, from the same root
 
-### 3. Start Frontend (Terminal 2)
-```powershell
-cd frontend
-npm install
-npm run dev
-```
-Open `http://localhost:5173` in your browser.
+~~~powershell
+$env:API_TARGET = "http://127.0.0.1:18123"
+Invoke-RestMethod "$env:API_TARGET/health"
+npm.cmd --prefix frontend run dev
+~~~
 
-## Future Improvements (Out of Scope)
-- Auto-posting finished ads to Instagram/Facebook
-- Batch ads for multiple products at once
-- Auto-resizing for square (1:1) and story (9:16) formats
+Open the URL printed by Vite. The alternative port avoids conflicts. With port 8000, leave API_TARGET unset. For a single-server rehearsal, stop both processes, run `npm.cmd --prefix frontend run build`, start terminal one's Uvicorn command again and visit http://127.0.0.1:18123/. Rebuild after UI edits.
+
+## One Render service
+
+1. Connect the repository as a Docker web service on **upgrade** at repository root, or select that branch when creating a Blueprint from render.yaml. Check the branch before the first deploy. Do not add a separate static site.
+2. Add the needed backend credentials in Render Environment. The Docker build uses npm ci and Vite, then copies dist to the Python image. Debian installs FFmpeg, FFprobe and fonts-dejavu-core. Check build logs for ffprobe and drawtext. Uvicorn binds 0.0.0.0 using PORT, default 10000. Keep one instance and one worker because job state lives in one process.
+3. Verify /health returns JSON, / loads React, /voice/options lists three engines and /storage/projects.json is inaccessible. Render a real short ad and check the Linux font, playback, captions, download, outbound TTS access and memory usage. Test a 60s ad separately.
+4. Download promptly. Free disk is temporary. Spin-down, restart or redeploy can erase uploads, approvals and output. Jobs disappear on restart. Use object storage plus a database for lasting projects. There is no account system or automatic cleanup on a long-running PC.
+
+See [Render web services](https://render.com/docs/web-services) and [free instance limits](https://render.com/docs/free).

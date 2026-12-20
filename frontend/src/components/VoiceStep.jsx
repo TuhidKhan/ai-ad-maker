@@ -20,14 +20,15 @@ export default function VoiceStep({ project, onComplete }) {
   const [error, setError] = useState("");
 
   // Load the 3 providers and 12 voices from the backend as soon as Screen 3 opens.
-  useEffect(() => {
+  function loadCatalog() {
     fetchVoiceOptions()
       .then((data) => {
         setCatalog(data);
         setVoiceId(data.edge?.[0]?.id || "");
       })
       .catch((err) => setError(err.message));
-  }, []);
+  }
+  useEffect(loadCatalog, []);
 
   // Switch provider setting and automatically pick that provider's first voice.
   // Never approve a recording from a different card.
@@ -82,6 +83,7 @@ export default function VoiceStep({ project, onComplete }) {
       <p><strong>Approved Script:</strong> "{project.approved_script}"</p>
 
       <p>Estimated length {estimate}s {audioUrl && <strong> / Recorded {duration}s</strong>}</p>
+      {!voices.length && !error && <div className="skeleton" role="status" aria-label="Loading voices" />}
       <label htmlFor="provider-select">Voice Provider Setting</label>
       <select id="provider-select" disabled={loading} value={provider} onChange={(e) => handleProviderChange(e.target.value)}>
         {Object.keys(catalog).map((key) => (
@@ -108,8 +110,9 @@ export default function VoiceStep({ project, onComplete }) {
         </div>
       )}
 
-      {error && <p className="error">{error}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
 
+      {!voices.length && error && <button onClick={loadCatalog} className="btn-secondary">Retry voices</button>}
       <div className="btn-row">
         <button type="button" className="btn-secondary" onClick={handleGenerateVoice} disabled={loading || !voiceId}>
           {loading ? "Generating Voice..." : audioUrl ? "Try Again (Regenerate Voice)" : "Generate Voice"}

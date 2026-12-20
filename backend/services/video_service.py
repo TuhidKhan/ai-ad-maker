@@ -1,5 +1,5 @@
 from pathlib import Path
-import re
+import textwrap
 import shutil
 import subprocess
 import uuid
@@ -66,7 +66,6 @@ def build_ad_video(project_id: str, photo_filename: str, audio_filename: str, ov
         for i, text in enumerate(clean_lines):
             cap_name = f"cap_{project_id}_{i}.txt"
             cap_file = config.VIDEOS_DIR / cap_name
-            import textwrap
             cap_file.write_text(textwrap.fill(text, width=30), encoding="utf-8")
             temp_files.append(cap_file)
             start, end = round(i * slot, 2), round((i + 1) * slot, 2)

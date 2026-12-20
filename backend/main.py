@@ -58,15 +58,17 @@ async def upload_product(
     # Remove extra spaces at the start/end and check that the shop owner typed something.
     # Why: The AI cannot write a good script if the product description is blank.
     clean_description = description.strip()
+    if len(clean_description) > 500:
+        raise HTTPException(400, "Keep the description under 500 characters.")
     if not clean_description:
         raise HTTPException(status_code=400, detail="Product description cannot be empty.")
 
-    # Check that the uploaded file is really an image (like image/jpeg or image/png).
+    # Check that the browser reports an image (like image/jpeg or image/png).
     # Why: FFmpeg later expects a picture, so uploading a PDF or text file would break video making.
     if not photo.content_type or not photo.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Uploaded file must be an image.")
 
-    # Create a short 8-character unique project ID (for example: "a1b2c3d4").
+    # Create a random project ID so separate ads have separate files.
     # Why: If two people upload "shoe.jpg", unique IDs stop the second photo from overwriting the first.
     project_id = uuid.uuid4().hex
     extension = Path(photo.filename or "photo.jpg").suffix.lower() or ".jpg"
@@ -194,7 +196,7 @@ async def create_voice(payload: GenerateVoiceRequest):
 
 
 # Locks in the chosen voice file ONLY after the shop owner listens and clicks "Approve".
-# Why: Ensures Step 5 (FFmpeg video) uses the exact voice recording the shop owner liked.
+# Why: Ensures Step 4 (FFmpeg video) uses the exact voice recording the shop owner liked.
 @app.post("/voice/approve")
 def approve_voice(payload: ApproveVoiceRequest):
     with config.lock:

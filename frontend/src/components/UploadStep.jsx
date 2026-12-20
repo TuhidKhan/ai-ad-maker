@@ -56,14 +56,14 @@ export default function UploadStep({ onComplete }) {
 
       <label htmlFor="desc-input">One-Line Product Description</label>
       <input
-        id="desc-input" disabled={loading}
+        maxLength={500} id="desc-input" disabled={loading}
         type="text"
         placeholder="e.g., Handmade leather wallet with three colors available"
         value={description}
         onChange={(e) => setDescription(e.target.value)}
       />
 
-      {error && <p className="error">{error}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
 
       <div className="btn-row">
         {photo && <button className="btn-secondary" type="reset" disabled={loading}

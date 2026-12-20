@@ -27,7 +27,7 @@ export default function ScriptStep({ project, onComplete }) {
     }
   }
 
-  // Generate the first script automatically as soon as Screen 2 opens.
+  // Save the edited draft only when the owner approves it.
   async function handleApprove() {
     setLoading(true);
     setError("");
@@ -47,6 +47,7 @@ export default function ScriptStep({ project, onComplete }) {
       {loading && <div role="status" aria-label="Working" className="skeleton" />}
       <p>Product: <strong>{project.description}</strong> {provider && <em>(via {provider})</em>}</p>
 
+      <p>Length and writer apply to the next draft. Regenerating replaces your edits.</p>
       <label>Target length
         <select value={seconds} disabled={loading} onChange={e=>setSeconds(Number(e.target.value))}>
           {[15,30,45,60].map(n=><option key={n} value={n}>{n}s</option>)}
@@ -73,7 +74,7 @@ export default function ScriptStep({ project, onComplete }) {
         <input value={line} maxLength={50} disabled={loading}
           onChange={e => setOverlayLines(overlayLines.map((old,j) => i===j ? e.target.value : old))} />
       </label>)}
-      {error && <p className="error">{error}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
 
       <div className="btn-row">
         <button type="button" className="btn-secondary" onClick={loadNewScript} disabled={loading}>

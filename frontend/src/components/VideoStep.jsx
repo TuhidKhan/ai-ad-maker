@@ -32,8 +32,7 @@ export default function VideoStep({ project, onRestart }) {
     runBuild();
   }, [project.project_id]);
 
-  // Download the MP4 directly to the user's computer instead of opening a new browser tab.
-  // Why Blob: Browsers ignore the HTML "download" attribute across different ports (5173 vs 8000).
+  // Saving approval unlocks a same-origin download of the previewed file.
   async function handleApprove() {
     try {
       await approveVideo(project.project_id,videoFilename);

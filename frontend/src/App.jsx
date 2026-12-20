@@ -5,7 +5,7 @@ import UploadStep from "./components/UploadStep.jsx";
 import VideoStep from "./components/VideoStep.jsx";
 import VoiceStep from "./components/VoiceStep.jsx";
 
-const STEPS = ["1. Upload", "2. Script", "3. Voice", "4. Video"];
+const STEPS = ["Upload", "Script", "Voice", "Video"];
 
 export default function App() {
   // "step" tracks which screen the shop owner is currently viewing (1 to 4).
@@ -35,16 +35,17 @@ export default function App() {
         </span>
       </header>
 
-      {/* Step progress bar so the shop owner always sees where they are */}
-      <nav className="steps">
-        {STEPS.map((label, idx) => (
-          <div key={label} className={step === idx + 1 ? "step active" : "step"}>
-            {label}
-          </div>
-        ))}
-      </nav>
-
-      <section className="card">
+      {/* Only an approved step can unlock the next one. */}
+      <div className="grid gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
+        <nav aria-label="Ad progress" className="flex md:flex-col gap-2">
+          {STEPS.map((label,i) => (
+            <div key={label} aria-current={step===i+1 ? "step" : undefined}
+              className={"step " + (step>i+1 ? "done" : step===i+1 ? "active" : "")}>
+              <span>{step>i+1 ? "?" : i+1}</span>{label}
+            </div>
+          ))}
+        </nav>
+      <section className="card min-w-0 rounded-3xl bg-white p-5 sm:p-9 shadow-sm border border-gray-100">
         {step === 1 && (
           <UploadStep
             onComplete={(savedProject) => {
@@ -81,6 +82,7 @@ export default function App() {
           />
         )}
       </section>
+      </div>
     </main>
   );
 }

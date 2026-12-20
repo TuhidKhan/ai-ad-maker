@@ -13,6 +13,7 @@ export default function UploadStep({ onComplete }) {
   function handlePhotoChange(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    URL.revokeObjectURL(previewUrl);
     setPhoto(file);
     setPreviewUrl(URL.createObjectURL(file));
   }
@@ -38,11 +39,13 @@ export default function UploadStep({ onComplete }) {
 
   return (
     <form onSubmit={handleSubmit}>
-      <h2>Step 1: Upload Product Photo & Description</h2>
+      <h2>What are you selling?</h2>
+      {loading && <div role="status" aria-label="Working" className="skeleton" />}
 
       <label htmlFor="photo-input">Product Photo</label>
       <input id="photo-input" type="file" accept="image/*" onChange={handlePhotoChange} />
 
+      {!previewUrl && <p>Choose a clear photo with the whole product in view.</p>}
       {previewUrl && (
         <img
           src={previewUrl}
@@ -63,8 +66,10 @@ export default function UploadStep({ onComplete }) {
       {error && <p className="error">{error}</p>}
 
       <div className="btn-row">
+        {photo && <button className="btn-secondary" type="reset" disabled={loading}
+          onClick={() => { URL.revokeObjectURL(previewUrl); setPhoto(null); setPreviewUrl(""); setDescription(""); setError(""); }}>Try Again</button>}
         <button type="submit" className="btn-primary" disabled={loading}>
-          {loading ? "Uploading..." : "Save & Continue to Script →"}
+          {loading ? "Uploading..." : "Approve & Continue →"}
         </button>
       </div>
     </form>

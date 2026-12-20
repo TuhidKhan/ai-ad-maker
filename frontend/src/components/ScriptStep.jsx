@@ -46,7 +46,8 @@ export default function ScriptStep({ project, onComplete }) {
 
   return (
     <div>
-      <h2>Step 2: Review Your Marketing Script</h2>
+      <h2>Make the script yours</h2>
+      {loading && <div role="status" aria-label="Working" className="skeleton" />}
       <p>Product: <strong>{project.description}</strong> {provider && <em>(via {provider})</em>}</p>
 
       <label htmlFor="script-box">Spoken Voiceover Script</label>

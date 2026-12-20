@@ -41,7 +41,8 @@ export default function VideoStep({ project, onRestart }) {
 
   return (
     <div>
-      <h2>Step 4: Your Finished Advertisement Video</h2>
+      <h2>Review your ad</h2>
+      {loading && <div role="status" aria-label="Working" className="skeleton" />}
 
       {/* Clear working message required by the PDF so the screen never looks frozen */}
       {loading && (

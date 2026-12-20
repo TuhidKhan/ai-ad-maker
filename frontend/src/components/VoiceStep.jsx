@@ -65,7 +65,8 @@ export default function VoiceStep({ project, onComplete }) {
 
   return (
     <div>
-      <h2>Step 3: Choose Voice Settings & Listen</h2>
+      <h2>Find the right voice</h2>
+      {loading && <div role="status" aria-label="Working" className="skeleton" />}
       <p><strong>Approved Script:</strong> "{project.approved_script}"</p>
 
       <label htmlFor="provider-select">Voice Provider Setting</label>

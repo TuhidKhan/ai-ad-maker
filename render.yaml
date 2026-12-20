@@ -1,0 +1,9 @@
+# One container handles both the React website and FastAPI.
+services:
+  - type: web
+    name: ai-ad-maker
+    runtime: docker
+    plan: free
+    branch: upgrade
+    healthCheckPath: /health
+    numInstances: 1

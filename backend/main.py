@@ -273,3 +273,9 @@ def approve_video(project_id: str, filename: str):
         project["final_video"] = filename
         config.save_projects(projects)
     return {"approved": True}
+
+
+# Mount last so the frontend never intercepts a real API or media route.
+dist = config.BASE_DIR.parent / "frontend" / "dist"
+if (dist / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

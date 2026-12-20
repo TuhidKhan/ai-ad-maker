@@ -14,6 +14,8 @@ backend/storage/uploads/*
 backend/storage/audio/*
 backend/storage/videos/*
 backend/storage/projects.json
+backend/storage/projects.tmp
+.venv/
 !backend/storage/uploads/.gitkeep
 !backend/storage/audio/.gitkeep
 !backend/storage/videos/.gitkeep

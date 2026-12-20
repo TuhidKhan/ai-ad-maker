@@ -2,6 +2,10 @@
 # Why: Writing paths by hand with slashes can break across different computers.
 from pathlib import Path
 import json
+from threading import RLock
+
+# One worker shares this lock across requests and rendering threads.
+lock = RLock()
 
 # Find the exact folder where this config.py file lives (the "backend" folder).
 # Why: All our storage folders live inside "backend", so we use this as our base point.
@@ -46,5 +50,8 @@ def load_projects():
 def save_projects(projects):
     # Write the updated dictionary back to projects.json on the hard drive.
     # Why: Saving to disk ensures approved data stays safe across steps.
-    PROJECTS_FILE.write_text(json.dumps(projects, indent=2), encoding="utf-8")
+    # Replace in one operation so readers never see half a document.
+    temp = PROJECTS_FILE.with_suffix(".tmp")
+    temp.write_text(json.dumps(projects, indent=2), encoding="utf-8")
+    temp.replace(PROJECTS_FILE)
 

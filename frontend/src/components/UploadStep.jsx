@@ -43,9 +43,9 @@ export default function UploadStep({ onComplete }) {
       {loading && <div role="status" aria-label="Working" className="skeleton" />}
 
       <label htmlFor="photo-input">Product Photo</label>
-      <input id="photo-input" type="file" accept="image/*" onChange={handlePhotoChange} />
+      <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" disabled={loading} onChange={handlePhotoChange} />
 
-      {!previewUrl && <p>Choose a clear photo with the whole product in view.</p>}
+      {!previewUrl && <p>Choose a JPG, PNG or WebP under 10 MB with the whole product in view.</p>}
       {previewUrl && (
         <img
           src={previewUrl}
@@ -56,7 +56,7 @@ export default function UploadStep({ onComplete }) {
 
       <label htmlFor="desc-input">One-Line Product Description</label>
       <input
-        id="desc-input"
+        id="desc-input" disabled={loading}
         type="text"
         placeholder="e.g., Handmade leather wallet with three colors available"
         value={description}

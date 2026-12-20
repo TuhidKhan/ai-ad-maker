@@ -85,3 +85,21 @@ export async function generateVideo(projectId) {
 
 
 
+
+// The first response only gives us a ticket. Poll until the file exists.
+export async function pollVideo(id, show) {
+  for (let i=0; i<420; i++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    const response = await fetch("/video/jobs/" + id);
+    const data = await response.json();
+    if (!response.ok || data.status === "failed") throw Error(data.detail || data.message);
+    if (data.status === "done") return data;
+    show(data.message);
+  }
+  throw Error("The render took too long. Please retry.");
+}
+
+export async function approveVideo(id, filename) {
+  const response = await fetch("/video/approve/" + id + "?filename=" + encodeURIComponent(filename), {method:"POST"});
+  if (!response.ok) throw Error("Could not save approval. Please render again.");
+}

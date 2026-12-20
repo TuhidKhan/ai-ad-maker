@@ -1,11 +1,11 @@
 // Keep our backend server address in one place so every screen uses it cleanly.
 // Why: If the server port ever changes, we only update this single line.
-export const BACKEND_URL = "http://127.0.0.1:8000";
+export const BACKEND_URL = "";
 
 // Ask the backend /health endpoint if the server is awake.
 // Why: Gives instant visual proof that React and FastAPI can talk to each other.
 export async function checkBackendHealth() {
-  const res = await fetch(`${BACKEND_URL}/health`);
+  const res = await fetch(`${BACKEND_URL}/health`, {signal: AbortSignal.timeout(8000)});
   if (!res.ok) throw new Error("Backend did not reply with 200 OK");
   return res.json();
 }

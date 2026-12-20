@@ -24,7 +24,9 @@ app = FastAPI(title="AI Ad Maker Backend")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["*"],
+    # Vite normally proxies these. Allow direct local testing too.
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):51[0-9]{2}",
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -38,7 +40,7 @@ def health_check():
     return {
         "status": "ok",
         "message": "AI Ad Maker backend is running!",
-        "storage_folder": str(config.STORAGE_DIR),
+
     }
 
 

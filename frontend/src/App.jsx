@@ -12,13 +12,18 @@ export default function App() {
   const [step, setStep] = useState(1);
   // "project" holds the saved data (project_id, script, audio, video) across screens.
   const [project, setProject] = useState(null);
-  const [backendOnline, setBackendOnline] = useState(false);
+  const [backendOnline, setBackendOnline] = useState(null);
 
   // Run once when the page opens to check if FastAPI is running on port 8000.
   useEffect(() => {
-    checkBackendHealth()
-      .then(() => setBackendOnline(true))
-      .catch(() => setBackendOnline(false));
+    // Recheck after startup so a sleeping server can recover.
+    async function refresh() {
+      try { setBackendOnline((await checkBackendHealth()).status === "ok"); }
+      catch { setBackendOnline(false); }
+    }
+    refresh();
+    const timer = setInterval(refresh, 15000);
+    return () => clearInterval(timer);
   }, []);
 
   return (
@@ -26,7 +31,7 @@ export default function App() {
       <header className="header">
         <h1>AI Ad Maker for Small Shops</h1>
         <span className={backendOnline ? "badge online" : "badge offline"}>
-          {backendOnline ? "Backend Connected" : "Backend Offline"}
+          {backendOnline === null ? "Checking connection..." : backendOnline ? "Backend Connected" : "Backend Offline"}
         </span>
       </header>
 

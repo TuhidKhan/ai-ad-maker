@@ -54,6 +54,12 @@ def health_check():
 async def upload_product(
     photo: UploadFile = File(...),
     description: str = Form(...),
+    target_seconds: Literal["10", "15", "30", "45", "60"] = Form("15"),
+    brand_name: str = Form(""),
+    whatsapp: str = Form(""),
+    email: str = Form(""),
+    cta: str = Form("Shop Now"),
+    tone: str = Form("Friendly"),
 ):
     # Remove extra spaces at the start/end and check that the shop owner typed something.
     # Why: The AI cannot write a good script if the product description is blank.
@@ -90,6 +96,12 @@ async def upload_product(
         projects[project_id] = {
             "project_id": project_id,
             "description": clean_description,
+            "target_seconds": int(target_seconds),
+            "brand_name": brand_name.strip()[:80],
+            "whatsapp": whatsapp.strip()[:40],
+            "email": email.strip()[:120],
+            "cta": cta.strip()[:40],
+            "tone": tone.strip()[:40] or "Friendly",
             "photo_filename": saved_filename,
             "approved_script": None,
             "overlay_lines": [],
@@ -107,17 +119,37 @@ class ApproveScriptRequest(BaseModel):
     project_id: str
     script: str
     overlay_lines: list[str]
+    target_seconds: Literal[10, 15, 30, 45, 60] = 15
 
 
 # Generates (or re-generates on "Try Again") a script for a saved project_id.
 # Why: Does NOT overwrite approved_script yet, so the shop owner can preview first.
 @app.post("/script/generate/{project_id}")
-def create_script(project_id: str, provider: Literal["auto", "gemini", "groq"] = "auto", seconds: Literal["15","30","45","60"] = "15"):
+def create_script(
+    project_id: str,
+    provider: Literal["auto", "gemini", "groq"] = "auto",
+    seconds: Literal["10", "15", "30", "45", "60"] = "15",
+):
     projects = config.load_projects()
     if project_id not in projects:
         raise HTTPException(status_code=404, detail="Project ID not found.")
     try:
-        result = generate_ad_script(projects[project_id]["description"], provider, int(seconds))
+        # Remember the chosen target duration on the project before generating.
+        sec = int(seconds)
+        with config.lock:
+            current = config.load_projects()
+            current[project_id]["target_seconds"] = sec
+            config.save_projects(current)
+        photo_path = config.UPLOADS_DIR / projects[project_id]["photo_filename"]
+        result = generate_ad_script(
+            projects[project_id]["description"],
+            provider,
+            sec,
+            brand_name=projects[project_id].get("brand_name", ""),
+            cta=projects[project_id].get("cta", ""),
+            tone=projects[project_id].get("tone", "Friendly"),
+            photo_path=photo_path,
+        )
         return {"project_id": project_id, **result}
     except Exception as err:
         raise HTTPException(status_code=500, detail=f"Script generation failed: {err}")
@@ -142,6 +174,7 @@ def approve_script(payload: ApproveScriptRequest):
         projects[payload.project_id].update(approved_audio=None, draft_audio=None, draft_video=None, final_video=None)
         projects[payload.project_id]["approved_script"] = payload.script.strip()
         projects[payload.project_id]["overlay_lines"] = payload.overlay_lines
+        projects[payload.project_id]["target_seconds"] = payload.target_seconds
         config.save_projects(projects)
     return projects[payload.project_id]
 
@@ -192,7 +225,7 @@ async def create_voice(payload: GenerateVoiceRequest):
             "audio_url": f"/storage/audio/{filename}",
         }
     except Exception as err:
-        raise HTTPException(status_code=500, detail="Could not record. Check your connection, selected voice key or quota, and FFprobe.")
+        raise HTTPException(status_code=500, detail=str(err) or "Voice generation failed.")
 
 
 # Locks in the chosen voice file ONLY after the shop owner listens and clicks "Approve".
@@ -221,25 +254,47 @@ pool = ThreadPoolExecutor(max_workers=1)
 jobs = {}
 
 
-def render(job_id, project):
-    jobs[job_id] = {"status": "running", "message": "Animating the photo and adding captions and voice..."}
+def render(job_id, project, music_enabled: bool = True):
+    jobs[job_id] = {"status": "running", "progress": 5, "message": "Preparing smooth zoom and captions..."}
     try:
         pid = project["project_id"]
-        filename = build_ad_video(pid, project["photo_filename"], project["approved_audio"], project["overlay_lines"])
+
+        def update_progress(pct: int):
+            jobs[job_id] = {
+                "status": "running",
+                "progress": pct,
+                "message": f"Rendering HD video... {pct}%",
+            }
+
+        filename = build_ad_video(
+            pid,
+            project["photo_filename"],
+            project["approved_audio"],
+            project["overlay_lines"],
+            project.get("target_seconds", 15),
+            on_progress=update_progress,
+            brand_name=project.get("brand_name", ""),
+            whatsapp=project.get("whatsapp", ""),
+            email=project.get("email", ""),
+            cta=project.get("cta", ""),
+            approved_script=project.get("approved_script", ""),
+            music_enabled=music_enabled,
+        )
         with config.lock:
             projects = config.load_projects()
             if projects[pid]["approved_audio"] != project["approved_audio"]:
                 raise ValueError("Approval changed")
             projects[pid]["draft_video"] = filename
             config.save_projects(projects)
-        jobs[job_id] = {"status": "done", "video_filename": filename,
+        jobs[job_id] = {"status": "done", "progress": 100, "video_filename": filename,
                         "video_url": "/storage/videos/" + filename}
-    except Exception:
-        jobs[job_id] = {"status": "failed", "message": "Render failed. Check the photo, approvals, FFmpeg and fonts."}
+    except Exception as err:
+        print(f"[render error] project={project.get('project_id')}: {err}")
+        jobs[job_id] = {"status": "failed", "progress": 0, "message": "Render failed. Check the photo, approvals, FFmpeg and fonts."}
 
 
 @app.post("/video/generate/{project_id}", status_code=202)
-def create_video(project_id: str):
+def create_video(project_id: str, music: bool = True):
     project = config.load_projects().get(project_id)
     if not project or not project.get("approved_audio"):
         raise HTTPException(400, "Approve your voice first.")
@@ -254,7 +309,7 @@ def create_video(project_id: str):
             raise HTTPException(429, "Render queue full. Try later.")
         job_id = uuid.uuid4().hex
         jobs[job_id] = {"status": "queued", "message": "Waiting for the encoder..."}
-        pool.submit(render, job_id, project)
+        pool.submit(render, job_id, project, music)
     return {"jobId": job_id}
 
 

@@ -1,0 +1,9 @@
+Bundled Assets Licensing
+
+1. Montserrat Fonts (assets/fonts/Montserrat-*.ttf)
+   - Source: https://github.com/JulietaUla/Montserrat
+   - License: SIL Open Font License 1.1 (commercial and non-commercial redistribution permitted).
+
+2. Background Music (assets/bg_music.wav)
+   - Original 105 BPM uplifting commercial instrumental synthesized for this project.
+   - License: CC0 1.0 Universal (Public Domain Dedication — free for commercial use, no attribution or recurring fees required).

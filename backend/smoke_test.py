@@ -36,12 +36,12 @@ def run():
         with patch.dict(os.environ, {"GEMINI_API_KEY":"test","GROQ_API_KEY":"test"}), \
              patch.object(writer,"_call_gemini",side_effect=ValueError), \
              patch.object(writer,"_call_groq",return_value=draft) as groq:
-            for seconds in [15,30,45,60]:
+            for seconds in [10,15,30,45,60]:
                 reply = client.post(f"/script/generate/{pid}?seconds={seconds}").json()
                 assert reply["provider"] == "groq"
                 assert str(seconds)+"-second" in groq.call_args.args[0]
             assert client.post("/script/generate/"+pid+"?provider=gemini").status_code == 500
-            assert groq.call_count == 4
+            assert groq.call_count == 5
         for invalid in ["", "{}", '{"script":" ","overlay_lines":["a"]}']:
             try:
                 writer._parse_ai_json(invalid)

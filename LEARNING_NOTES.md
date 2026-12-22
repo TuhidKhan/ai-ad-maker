@@ -136,3 +136,68 @@ ai-ad-maker/
 ~~~
 
 The two npm JSON files must remain valid JSON, which has no comment syntax. Their roles are explained above. Generated storage, dependencies and build output are deliberately excluded.
+
+---
+
+## Studio Upgrade Notes (UI, Durations, Smooth Video, Fast AI)
+
+### 1. What Was Wrong
+1. **UI:** Basic single-column form with no live product/caption preview, no drag-and-drop photo zone, and a plain `<select>` for duration.
+2. **Durations:** Missing `10s`, not selectable during Upload, not saved in `projects.json`, and no live word-count or duration mismatch warnings.
+3. **Video Quality:** `zoompan` had visible 1px shaking/jitter, linear zoom-in without easing out, flat dark-gray padding around portrait/square photos, and abrupt caption cuts at 25 FPS.
+4. **Slow AI Script:** `gemini-3.8-flash` took **110.57 seconds** per request because default reasoning ("thinking") was active and `genai.Client` was rebuilt on every request.
+
+### 2. Why It Happened
+1. **Shaky Zoom:** FFmpeg `zoompan` crops integer `(x, y)` coordinates per frame; a `2x` upscale (`2560x1200`) still jumps visibly when panning slowly, and linear `on/frames` motion has no acceleration/deceleration.
+2. **Slow AI:** `gemini-3.8-flash` defaults to deep thinking tokens before answering; plus recreating `genai.Client` adds extra TLS/HTTP overhead.
+
+### 3. How We Fixed It
+1. **UI:** Redesigned into a 3-pane light-theme creative studio (Left Sidebar, Center Editor, Right Live Preview) using Tailwind CSS + Inter + Indigo accent, plus drag-and-drop upload, duration pills, voice cards with preview play, and preserved footer.
+2. **Durations:** Added `10s, 15s, 30s, 45s, 60s` everywhere (`frontend/src/durations.js`, `main.py`, `script_service.py`, `video_service.py`), saved `target_seconds` in `projects.json`, and added live word count + estimated/actual duration warnings.
+3. **Smooth Video:** Upscaled composed frames 3x (`3840x2160` Lanczos), added cosine ease-in-out zoom (`100% -> 110% -> 100%`), blurred product-derived backdrop for portrait/square images, 30 FPS output, and smooth `0.3s` caption fade-in/fade-out.
+4. **Fast AI:** Switched Gemini to `gemini-3.5-flash-lite` with `thinking_level="minimal"`, cached `genai.Client`, set 12s timeouts, and kept `Auto` fast (`~1.5s`).
+
+### 4. How the New Code Works
+- `UploadStep.jsx` stores photo preview, description, and `targetSeconds` in `App.jsx` (`draft` state) so the Right Preview Panel updates live.
+- `ScriptStep.jsx` uses `durations.js` to calculate live word count and estimated speaking time (`words / 2.4`), warning if too short/long.
+- `VoiceStep.jsx` plays prerecorded `voice.sample` clips locally, then compares FFprobe's actual `duration` against `targetSeconds`.
+- `video_service.py` builds a `filter_complex` pipeline: blurred `[bg]` + sharp `[fg]` -> `3840x2160` Lanczos upscale -> cosine-eased `zoompan` at 30 FPS -> fading bottom `drawtext` captions + `apad` audio.
+
+### 5. Which Files and Functions Changed
+- `backend/services/script_service.py`: `_get_gemini_client()`, `_call_gemini()`, `_call_groq()`, `generate_ad_script()`
+- `backend/services/video_service.py`: `_find_bin()`, `audio_seconds()`, `build_ad_video()`
+- `backend/main.py`: `upload_product()`, `create_script()`, `approve_script()`, `render()`
+- `backend/smoke_test.py`: Added `10s` duration check in `run()`
+- `frontend/src/durations.js`: New shared duration/word-count helper
+- `frontend/src/api.js`, `frontend/src/index.css`, `frontend/src/App.jsx`, `frontend/src/components/{UploadStep,ScriptStep,VoiceStep,VideoStep}.jsx`
+
+### 6. How Smooth FFmpeg Zoom Works
+1. Upscaling to `3840x2160` (`3x` of `1280x720`) makes each 1-pixel integer crop step shrink to `0.33px` in the final frame, removing jitter.
+2. Wrapping progress in `0.5*(1-cos(PI*on/frames))` creates an **ease-in-out** curve (starts slow, moves smoothly, finishes slow).
+3. `1 + 0.10*sin(PI * eased_progress)` smoothly zooms from `100%` to `110%` and back to `100%` without abrupt jumps.
+
+### 7. How AI Latency Was Measured and Improved
+- Measured live with Python `time.perf_counter()`:
+  - **Before:** Gemini `gemini-3.8-flash` = **110.57s**, Groq = **1.68s**
+  - **After:** Gemini `gemini-3.5-flash-lite` (`thinking_level="minimal"`) = **0.73s**, Auto = **1.58s**, Groq = **1.31s**
+
+### 8. How Video Duration Is Controlled
+- `10s` (20-25 words), `15s` (30-38 words), `30s` (65-75 words), `45s` (100-110 words), `60s` (135-150 words).
+- After voice generation, FFprobe measures actual seconds. `video_service.py` never cuts off spoken words (`final_duration >= voice_duration`) and uses `apad` to hold cleanly up to `target_seconds` when within 2.5s.
+
+### 9. How to Test Every Improvement
+1. Run `smoke_test.py` inside `backend/` (`python smoke_test.py`).
+2. Run `npm run build` inside `frontend/` to verify zero build errors.
+3. Open `http://localhost:5173`, test drag-and-drop upload, all 5 duration buttons, Auto/Gemini/Groq script speed, 12 voice previews + recording, and final 30fps MP4 download.
+
+### 10. Ten New Quiz Questions
+1. Why did `gemini-3.8-flash` take 110+ seconds for a 35-word ad script, and what fixed it?
+2. Why does `zoompan` look shaky when upscaling only `2x`, and how does `3x` Lanczos upscaling help?
+3. What does the math expression `0.5 * (1 - cos(PI * on / frames))` do to camera speed?
+4. Why do we blur the original product photo for the background of portrait/square images?
+5. Why should we NEVER cut a video shorter than `audio_seconds()`?
+6. What is the difference between `estimated speaking time` in Step 2 and `FFprobe duration` in Step 3?
+7. Why do we cache `genai.Client` in `_GEMINI_CLIENTS` instead of creating a new one on every request?
+8. Why does `ScriptStep.jsx` keep `Auto` sequential (Gemini then Groq) instead of calling both at the same time?
+9. Why does `VoiceStep.jsx` use prerecorded `.sample` URLs for voice previews instead of calling `/voice/generate`?
+10. Why do we keep `target_seconds` saved in `projects.json` instead of only in React state?

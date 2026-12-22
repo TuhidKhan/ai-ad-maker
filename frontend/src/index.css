@@ -1,29 +1,55 @@
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
 @import "tailwindcss";
 
-/* Keep shared controls consistent across the four existing forms. */
 @layer base {
-  body { font-family: Inter, system-ui, sans-serif; @apply bg-gray-50 text-gray-900; }
-  h1 { @apply font-bold tracking-tight text-xl; }
-  h2 { @apply text-2xl sm:text-3xl font-bold tracking-tight mb-3; }
-  p { @apply text-gray-600 leading-7 my-3 wrap-anywhere; }
-  label { @apply block text-sm font-semibold mb-2 mt-6; }
-  input,textarea,select { @apply w-full bg-white border border-gray-300 rounded-xl px-4 py-3; }
-  :focus-visible { @apply outline-2 outline-offset-2 outline-indigo-600; }
-  button,.download { @apply cursor-pointer text-sm font-semibold rounded-xl px-4 py-3 transition-colors disabled:opacity-50 disabled:cursor-wait; }
+  body {
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+    @apply bg-slate-50 text-slate-900 antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-indigo-600;
+  }
 }
-.page { @apply max-w-5xl mx-auto px-4 sm:px-8; }
-.header { @apply flex flex-wrap items-center justify-between gap-3 py-8 mb-4; }
-.badge { @apply rounded-full bg-gray-200 text-gray-600 text-xs px-3 py-2 font-medium; }
-.online,.active { @apply bg-indigo-50 text-indigo-700; }
-.step { @apply flex flex-col md:flex-row gap-2 items-center text-xs md:text-base font-medium flex-1 md:flex-none p-2 md:p-4 rounded-xl; }
-.step:not(.active,.done) { @apply text-gray-500; }
-.step span { @apply grid place-items-center rounded-full border border-gray-300 size-8; }
-.active span,.btn-primary { @apply bg-indigo-600 text-white border-transparent; }
-.done span { @apply text-indigo-700 border-indigo-200; }
-.btn-row { @apply flex flex-wrap gap-3 mt-7 justify-end; }
-.btn-secondary { @apply bg-gray-100 hover:bg-gray-200; }
-.btn-primary:hover { @apply bg-indigo-700; }
-.error { @apply border-l-4 border-indigo-600 p-3 bg-indigo-50 text-gray-900; }
-.skeleton { @apply motion-safe:animate-pulse h-16 rounded-xl bg-gray-100 mt-4; }
-input[type=file] { @apply bg-indigo-50/50 border-indigo-200 border-dashed p-6 text-sm file:font-semibold file:text-indigo-700 file:mr-3 file:cursor-pointer; }
+
+.studio-input {
+  @apply w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900
+    placeholder:text-slate-400 transition duration-200
+    hover:border-slate-300 focus:border-indigo-500 focus:outline-none;
+}
+
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5
+    text-sm font-semibold text-white shadow-xs transition duration-200
+    hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer;
+}
+
+.btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5
+    text-sm font-semibold text-slate-700 transition duration-200
+    hover:bg-slate-50 hover:border-slate-300 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer;
+}
+
+.pill-btn {
+  @apply rounded-xl border px-3 py-2 text-xs font-semibold transition duration-150 cursor-pointer
+    disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.pill-active {
+  @apply border-indigo-600 bg-indigo-50 text-indigo-700;
+}
+
+.pill-idle {
+  @apply border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50;
+}
+
+.alert-error {
+  @apply rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800;
+}
+
+.alert-warn {
+  @apply rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-800;
+}
+
+.skeleton {
+  @apply h-12 w-full rounded-xl bg-slate-100 motion-safe:animate-pulse;
+}

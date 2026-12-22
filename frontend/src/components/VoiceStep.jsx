@@ -1,25 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BACKEND_URL, approveVoice, fetchVoiceOptions, generateVoice } from "../api.js";
+import { countWords, estimateSeconds } from "../durations.js";
 
 const PROVIDER_NAMES = {
-  edge: "Microsoft Edge TTS (Free)",
-  gemini: "Google Gemini TTS",
-  elevenlabs: "ElevenLabs TTS",
+  edge: "Edge TTS (Free)",
+  gemini: "Gemini TTS",
+  elevenlabs: "ElevenLabs",
 };
 
-export default function VoiceStep({ project, onComplete }) {
+export default function VoiceStep({ project, draft, onDraftChange, onComplete }) {
   const [catalog, setCatalog] = useState({});
   const [provider, setProvider] = useState("edge");
   const [voiceId, setVoiceId] = useState("");
   const [audioFilename, setAudioFilename] = useState("");
-  // 144 words per minute is a guide. The recording gives the real time.
-  const estimate = Math.ceil(project.approved_script.trim().split(/\s+/).length / 2.4);
   const [duration, setDuration] = useState(null);
   const [audioUrl, setAudioUrl] = useState("");
+  const [playingSampleId, setPlayingSampleId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const sampleAudioRef = useRef(null);
 
-  // Load the 3 providers and 12 voices from the backend as soon as Screen 3 opens.
+  const targetSeconds = draft.targetSeconds || project.target_seconds || 15;
+  const estSeconds = estimateSeconds(countWords(project.approved_script));
+
   function loadCatalog() {
     fetchVoiceOptions()
       .then((data) => {
@@ -28,15 +31,19 @@ export default function VoiceStep({ project, onComplete }) {
       })
       .catch((err) => setError(err.message));
   }
-  useEffect(loadCatalog, []);
 
-  // Switch provider setting and automatically pick that provider's first voice.
-  // Never approve a recording from a different card.
+  useEffect(() => {
+    loadCatalog();
+    return () => sampleAudioRef.current?.pause();
+  }, []);
+
   function choose(id) {
     setVoiceId(id);
     setAudioFilename("");
     setAudioUrl("");
+    setDuration(null);
     setError("");
+    onDraftChange({ recordedSeconds: null });
   }
 
   function handleProviderChange(newProvider) {
@@ -44,8 +51,26 @@ export default function VoiceStep({ project, onComplete }) {
     choose(catalog[newProvider]?.[0]?.id || "");
   }
 
-  // Generate (or "Try Again") the voiceover audio file for the approved script.
+  // Play prerecorded sample clips without calling any synthesis API.
+  function toggleSample(voice) {
+    if (!sampleAudioRef.current) return;
+    if (playingSampleId === voice.id) {
+      sampleAudioRef.current.pause();
+      setPlayingSampleId("");
+      return;
+    }
+    sampleAudioRef.current.src = voice.sample;
+    sampleAudioRef.current.play().catch(() => {
+      setPlayingSampleId("");
+      setError("Sample preview unavailable. You can still generate your voiceover.");
+    });
+    setPlayingSampleId(voice.id);
+  }
+
   async function handleGenerateVoice() {
+    if (loading) return;
+    sampleAudioRef.current?.pause();
+    setPlayingSampleId("");
     setLoading(true);
     setError("");
     try {
@@ -53,6 +78,7 @@ export default function VoiceStep({ project, onComplete }) {
       setDuration(data.duration);
       setAudioFilename(data.audio_filename);
       setAudioUrl(data.audio_url);
+      onDraftChange({ recordedSeconds: data.duration });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -60,8 +86,8 @@ export default function VoiceStep({ project, onComplete }) {
     }
   }
 
-  // Lock in the approved voice file and move to Step 4 (Final Video).
   async function handleApprove() {
+    if (loading) return;
     setLoading(true);
     setError("");
     try {
@@ -75,51 +101,139 @@ export default function VoiceStep({ project, onComplete }) {
   }
 
   const voices = catalog[provider] || [];
+  const diff = duration !== null ? Math.abs(duration - targetSeconds) : 0;
+  const durationWarning =
+    duration !== null && diff > Math.max(3, targetSeconds * 0.25)
+      ? `Recorded voice is ${duration}s vs your ${targetSeconds}s target. You can Try Again with another voice or keep it—spoken words will never be cut off.`
+      : "";
 
   return (
-    <div>
-      <h2>Find the right voice</h2>
-      {loading && <div role="status" aria-label="Working" className="skeleton" />}
-      <p><strong>Approved Script:</strong> "{project.approved_script}"</p>
+    <div className="space-y-6">
+      <audio ref={sampleAudioRef} onEnded={() => setPlayingSampleId("")} className="hidden" />
 
-      <p>Estimated length {estimate}s {audioUrl && <strong> / Recorded {duration}s</strong>}</p>
-      {!voices.length && !error && <div className="skeleton" role="status" aria-label="Loading voices" />}
-      <label htmlFor="provider-select">Voice Provider Setting</label>
-      <select id="provider-select" disabled={loading} value={provider} onChange={(e) => handleProviderChange(e.target.value)}>
-        {Object.keys(catalog).map((key) => (
-          <option key={key} value={key}>{PROVIDER_NAMES[key] || key}</option>
-        ))}
-      </select>
-
-      <div className="grid sm:grid-cols-2 gap-3 mt-5">
-        {voices.map(voice => <div key={voice.id}
-          className={"rounded-xl border p-3 min-w-0 " + (voice.id===voiceId ? "border-indigo-600 bg-indigo-50" : "border-gray-200")}>
-          <button className="w-full text-left capitalize" disabled={loading}
-            aria-pressed={voice.id===voiceId} onClick={()=>choose(voice.id)}>
-            {voice.name} / {voice.gender} {voice.id===voiceId && "(selected)"}
-          </button>
-          <audio className="w-full" controls preload="none" aria-label={"Preview "+voice.name}
-            src={voice.sample} onError={()=>setError("Sample unavailable. You can still generate a recording.")} />
-        </div>)}
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight text-slate-900">Select a voice</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Preview voices below, then generate and listen to your script before approving.
+        </p>
       </div>
-      <p>Previews play existing clips. Only Generate Voice sends your script.</p>
-      {/* key={audioUrl} forces the browser audio player to reload immediately on "Try Again" */}
-      {audioUrl && (
-        <div style={{ marginTop: "16px" }}>
-          <audio key={audioUrl} controls autoPlay src={`${BACKEND_URL}${audioUrl}`} style={{ width: "100%" }} />
+
+      {/* Approved script summary + timing */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+        <p className="leading-relaxed">"{project.approved_script}"</p>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-500">
+          <span>Target: <strong className="text-slate-700">{targetSeconds}s</strong></span>
+          <span>Estimated: <strong className="text-slate-700">{estSeconds}s</strong></span>
+          {duration !== null && (
+            <span>Actual recorded: <strong className="text-indigo-700">{duration}s</strong></span>
+          )}
+        </div>
+      </div>
+
+      {/* Engine tabs */}
+      <div>
+        <span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Voice engine
+        </span>
+        <div className="inline-flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
+          {Object.keys(catalog).map((key) => (
+            <button
+              key={key}
+              type="button"
+              disabled={loading}
+              aria-pressed={provider === key}
+              onClick={() => handleProviderChange(key)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition duration-150 cursor-pointer ${
+                provider === key
+                  ? "bg-white text-indigo-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              {PROVIDER_NAMES[key] || key}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 2 Female + 2 Male voice cards */}
+      {!voices.length && !error ? (
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="skeleton h-16" />
+          <div className="skeleton h-16" />
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 gap-3">
+          {voices.map((voice) => {
+            const selected = voice.id === voiceId;
+            const playing = playingSampleId === voice.id;
+            return (
+              <div
+                key={voice.id}
+                className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition duration-150 ${
+                  selected
+                    ? "border-indigo-600 bg-indigo-50/60"
+                    : "border-slate-200 bg-white hover:border-slate-300"
+                }`}
+              >
+                <button
+                  type="button"
+                  disabled={loading}
+                  aria-pressed={selected}
+                  onClick={() => choose(voice.id)}
+                  className="flex-1 text-left cursor-pointer"
+                >
+                  <div className="text-sm font-semibold text-slate-900">{voice.name}</div>
+                  <div className="text-xs capitalize text-slate-500">
+                    {voice.gender} {selected ? "· Selected" : ""}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`${playing ? "Stop" : "Preview"} ${voice.name}`}
+                  onClick={() => toggleSample(voice)}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  {playing ? "Stop" : "Preview"}
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
-      {error && <p role="alert" className="error">{error}</p>}
+      {loading && <div role="status" aria-label="Generating voice" className="skeleton h-14" />}
 
-      {!voices.length && error && <button onClick={loadCatalog} className="btn-secondary">Retry voices</button>}
-      <div className="btn-row">
-        <button type="button" className="btn-secondary" onClick={handleGenerateVoice} disabled={loading || !voiceId}>
-          {loading ? "Generating Voice..." : audioUrl ? "Try Again (Regenerate Voice)" : "Generate Voice"}
+      {/* Generated voiceover player */}
+      {!loading && audioUrl && (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5">
+          <div className="mb-2 text-xs font-semibold text-indigo-800">
+            Generated voiceover ({duration}s)
+          </div>
+          <audio key={audioUrl} controls autoPlay src={`${BACKEND_URL}${audioUrl}`} className="w-full" />
+        </div>
+      )}
+
+      {durationWarning && <p role="status" className="alert-warn">{durationWarning}</p>}
+      {error && <p role="alert" className="alert-error">{error}</p>}
+      {!voices.length && error && (
+        <button type="button" onClick={loadCatalog} className="btn-secondary">
+          Retry loading voices
         </button>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <button
+          type="button"
+          className={audioFilename ? "btn-secondary" : "btn-primary"}
+          onClick={handleGenerateVoice}
+          disabled={loading || !voiceId}
+        >
+          {loading ? "Generating..." : audioUrl ? "Try Again" : "Generate Voice"}
+        </button>
+
         {audioFilename && (
           <button type="button" className="btn-primary" onClick={handleApprove} disabled={loading}>
-            Approve Voice & Make Video →
+            Approve Voice &amp; Make Video →
           </button>
         )}
       </div>

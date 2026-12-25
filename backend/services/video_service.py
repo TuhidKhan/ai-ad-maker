@@ -76,13 +76,11 @@ def _analyze_photo(ffmpeg_bin: str, photo_path: Path) -> dict:
         max_corner_diff = max(abs(c[i] - avg_c[i]) for c in corners for i in range(3))
 
         center = [px[r * 8 + c] for r in range(2, 6) for c in range(2, 6)]
-        # Pick colorful center pixels if available; otherwise blend a deep slate-indigo studio tone.
         vivid = [p for p in center if max(p) - min(p) > 25]
         accent = vivid[0] if vivid else (34, 45, 74)
         center_diff = max(abs(center[5][i] - avg_c[i]) for i in range(3))
         uniform_bg = max_corner_diff < 38 and center_diff > 35
 
-        # Build dark-left and warm/illuminated-right studio gradient colors from product accent.
         left_rgb = (max(10, int(accent[0] * 0.16)), max(12, int(accent[1] * 0.16)), max(20, int(accent[2] * 0.22)))
         right_rgb = (max(32, min(115, int(accent[0] * 0.55 + 24))), max(38, min(125, int(accent[1] * 0.55 + 26))), max(52, min(145, int(accent[2] * 0.60 + 34))))
         bg_hex = f"{avg_c[0]:02x}{avg_c[1]:02x}{avg_c[2]:02x}"
@@ -97,7 +95,6 @@ def split_script_grammatically(script: str, fallback_lines: list[str]) -> list[s
     if not text:
         return [l.strip() for l in fallback_lines if l.strip()]
 
-    # First split at strong punctuation (sentences, commas, semicolons, dashes).
     raw_clauses = [c.strip() for c in re.split(r"(?<=[.!?,;—])\s+", text) if c.strip()]
     phrases = []
     for clause in raw_clauses:
@@ -105,7 +102,6 @@ def split_script_grammatically(script: str, fallback_lines: list[str]) -> list[s
         if len(words) <= 6:
             phrases.append(clause)
             continue
-        # Split longer clauses naturally at conjunctions or balanced halves.
         split_at = None
         for i in range(2, len(words) - 1):
             if words[i].lower() in {"and", "with", "for", "by", "that", "built", "designed", "crafted", "made"}:
@@ -131,47 +127,67 @@ def split_script_grammatically(script: str, fallback_lines: list[str]) -> list[s
     return [p for p in phrases if p.strip()]
 
 
-def align_phrases_to_narration(phrases: list[str], voice_duration: float, audio_path: Path) -> list[tuple[str, float, float]]:
+def _enforce_non_overlapping(raw_intervals: list[tuple[str, float, float]], max_end: float) -> list[tuple[str, float, float]]:
+    """Guarantee strictly sequential, non-overlapping phrase windows inside [0, max_end - 0.04]."""
+    if not raw_intervals or max_end <= 0.2:
+        return []
+    safe_limit = round(max(0.2, max_end - 0.04), 2)
+    last_raw_end = max(safe_limit, raw_intervals[-1][2])
+    scale = safe_limit / last_raw_end if last_raw_end > safe_limit else 1.0
+
+    clean = []
+    cursor = 0.0
+    for phrase, st, en in raw_intervals:
+        s = round(max(cursor, st * scale), 2)
+        e = round(min(safe_limit, en * scale), 2)
+        if e - s < 0.18:
+            e = min(safe_limit, round(s + 0.18, 2))
+        if e > s + 0.05:
+            clean.append((phrase, s, e))
+            cursor = round(e + 0.03, 2)
+    return clean
+
+
+def align_phrases_to_narration(phrases: list[str], max_duration: float, audio_path: Path) -> list[tuple[str, float, float]]:
     """Map phrases to actual Edge TTS word timestamps when available, or punctuation-weighted timing."""
-    if not phrases:
+    if not phrases or max_duration <= 0.2:
         return []
     words_file = audio_path.with_suffix(".words.json")
     if words_file.is_file():
         try:
             word_events = json.loads(words_file.read_text(encoding="utf-8"))
-            if len(word_events) >= sum(len(p.split()) for p in phrases) * 0.7:
-                aligned = []
+            phrase_tokens = [[t for t in re.findall(r"\w+", p)] for p in phrases]
+            total_tokens = sum(len(t) for t in phrase_tokens)
+            if word_events and len(word_events) >= total_tokens * 0.7:
+                raw = []
                 w_idx = 0
-                for i, phrase in enumerate(phrases):
-                    n_w = len(phrase.split())
+                for i, (phrase, toks) in enumerate(zip(phrases, phrase_tokens)):
+                    n_w = max(1, len(toks))
                     start_ev = word_events[min(w_idx, len(word_events) - 1)]
                     end_idx = min(len(word_events) - 1, w_idx + n_w - 1)
                     end_ev = word_events[end_idx]
-                    st = round(start_ev["start"], 2)
-                    en = round(voice_duration if i == len(phrases) - 1 else min(voice_duration, end_ev["end"] + 0.12), 2)
-                    if aligned and st < aligned[-1][2]:
-                        st = aligned[-1][2]
-                    aligned.append((phrase, st, max(st + 0.25, en)))
+                    st = float(start_ev["start"])
+                    en = max_duration if i == len(phrases) - 1 else float(end_ev["end"]) + 0.08
+                    raw.append((phrase, st, max(st + 0.2, en)))
                     w_idx += n_w
-                return aligned
+                return _enforce_non_overlapping(raw, max_duration)
         except Exception:
             pass
 
-    # Fallback: character + punctuation-pause weighting matches natural speech cadence.
     weights = []
     for p in phrases:
         pause = 0.35 if p.endswith((".", "!", "?")) else (0.18 if p.endswith(",") else 0.0)
         weights.append(max(4.0, len(p) * 0.065 + pause))
     total_w = sum(weights)
-    aligned = []
+    raw = []
     cursor = 0.0
     for i, (p, w) in enumerate(zip(phrases, weights)):
-        dur = (w / total_w) * voice_duration
-        st = round(cursor, 2)
-        en = round(voice_duration if i == len(phrases) - 1 else cursor + dur, 2)
-        aligned.append((p, st, max(st + 0.3, en)))
+        dur = (w / total_w) * max_duration
+        st = cursor
+        en = max_duration if i == len(phrases) - 1 else cursor + dur
+        raw.append((p, st, en))
         cursor = en
-    return aligned
+    return _enforce_non_overlapping(raw, max_duration)
 
 
 def build_ad_video(
@@ -204,45 +220,45 @@ def build_ad_video(
     lr, lg, lb = style["left"]
     rr, rg, rb = style["right"]
 
-    # Adaptive studio gradient + radial spotlight behind the right-side product (zero duplicate blur).
+    # Compute smooth studio gradient + spotlight on 1 single 480x270 frame, then bicubic-upscale to 1080p.
+    # Why: 400x faster than 25-frame 1080p geq and prevents zoompan from multiplying 25 input frames.
     bg_expr = (
-        f"color=c=black:s=1920x1080:d=1,format=rgba,"
-        f"geq=r='{lr}+({rr}-{lr})*X/W+26*exp(-((X-1410)*(X-1410)+(Y-520)*(Y-520))/180000)':"
-        f"g='{lg}+({rg}-{lg})*X/W+28*exp(-((X-1410)*(X-1410)+(Y-520)*(Y-520))/180000)':"
-        f"b='{lb}+({rb}-{lb})*X/W+34*exp(-((X-1410)*(X-1410)+(Y-520)*(Y-520))/180000)':"
-        f"a='255'[studio_bg];"
+        f"color=c=black:s=480x270:r=1:d=1,trim=end_frame=1,format=rgba,"
+        f"geq=r='{lr}+({rr}-{lr})*X/W+26*exp(-((X-352)*(X-352)+(Y-130)*(Y-130))/11250)':"
+        f"g='{lg}+({rg}-{lg})*X/W+28*exp(-((X-352)*(X-352)+(Y-130)*(Y-130))/11250)':"
+        f"b='{lb}+({rb}-{lb})*X/W+34*exp(-((X-352)*(X-352)+(Y-130)*(Y-130))/11250)':"
+        f"a='255',scale=1920:1080:flags=bicubic[studio_bg];"
     )
 
-    # Realistic soft elliptical ground shadow beneath the product.
+    # Single-frame soft elliptical ground shadow beneath the product.
     shadow_expr = (
-        "color=c=0x03050a:s=680x110:d=1,format=rgba,"
+        "color=c=0x03050a:s=680x110:r=1:d=1,trim=end_frame=1,format=rgba,"
         "geq=r='0':g='0':b='0':a='165*max(0,1-hypot((X-W/2)/(W*0.46),(Y-H/2)/(H*0.46)))',"
         "boxblur=18:2[shadow];"
     )
 
-    # Sharp product on the right (780x760 max, no clipping/distortion).
+    # Sharp single-frame product on the right (no clipping or distortion).
     if style["uniform_bg"]:
-        fg_prep = f"[0:v]scale=780:760:force_original_aspect_ratio=decrease,format=rgba,colorkey=0x{style['bg_hex']}:0.14:0.06[fg_prod];"
+        fg_prep = f"[0:v]trim=end_frame=1,scale=780:760:force_original_aspect_ratio=decrease,format=rgba,colorkey=0x{style['bg_hex']}:0.14:0.06[fg_prod];"
     else:
-        fg_prep = "[0:v]scale=760:740:force_original_aspect_ratio=decrease,format=rgba[fg_prod];"
+        fg_prep = "[0:v]trim=end_frame=1,scale=760:740:force_original_aspect_ratio=decrease,format=rgba[fg_prod];"
 
-    # Subtle cinematic push-in (1.00 -> 1.06 ease-in-out) with stable product and zero bouncy zoom.
+    # Compose 1 single high-res frame (2304x1296 Lanczos), then run smooth ease-in-out push-in to 1080p30.
     motion_chain = (
         bg_expr + shadow_expr + fg_prep
         + "[studio_bg][shadow]overlay=1410-w/2:875-h/2[bg_sh];"
         + "[bg_sh][fg_prod]overlay=1410-w/2:510-h/2,"
-        + "scale=2880:1620:flags=lanczos,"
+        + "scale=2304:1296:flags=lanczos,"
         + f"zoompan=z='1+0.06*(0.5*(1-cos(PI*on/{frames})))':"
         + f"x='(iw-iw/zoom)*(0.5+0.04*(0.5*(1-cos(PI*on/{frames}))))':"
         + f"y='(ih-ih/zoom)*0.5':d={frames}:s=1920x1080:fps={fps},setsar=1[scene];"
     )
 
-    # True white rounded CTA pill generated once via geq (radius 36px on 340x72 pill).
-    pill_expr = ""
+    # Single-frame white rounded CTA pill repeated cleanly across the timeline.
     has_cta = bool(cta.strip())
     if has_cta:
         pill_expr = (
-            "color=c=white:s=340x72:d=1,format=rgba,"
+            "color=c=white:s=340x72:r=1:d=1,trim=end_frame=1,format=rgba,"
             "geq=r='255':g='255':b='255':"
             "a='if(lte(hypot(max(0,36-X)+max(0,X-(W-36)),max(0,36-Y)+max(0,Y-(H-36))),36),248,0)'[cta_pill];"
             "[scene][cta_pill]overlay=110:700:eof_action=repeat"
@@ -257,7 +273,8 @@ def build_ad_video(
     def add_text_file(tag: str, content: str) -> str:
         name = f"cap_{project_id}_{tag}.txt"
         path = config.VIDEOS_DIR / name
-        path.write_text(content, encoding="utf-8")
+        # Always write Unix LF (\n) so Windows FFmpeg never renders \r\n as double blank lines.
+        path.write_text(content, encoding="utf-8", newline="\n")
         temp_files.append(path)
         return name
 
@@ -269,18 +286,18 @@ def build_ad_video(
             f"fontcolor=white:fontsize=32:x=110:y=78"
         )
 
-    # Synchronized grammatical phrases (Montserrat ExtraBold Italic, compact 2-3 lines, slide+fade)
+    # Synchronized grammatical phrases with clean positive line_spacing=18 so wrapped lines never collide.
     phrases = split_script_grammatically(approved_script, overlay_lines)
     timed_phrases = align_phrases_to_narration(phrases, min(voice_duration, cta_start), audio_path)
     for i, (phrase, st, en) in enumerate(timed_phrases):
-        wrapped = "\n".join(textwrap.wrap(phrase.upper(), width=18)[:3])
+        wrapped = "\n".join(textwrap.wrap(phrase.upper(), width=17)[:3])
         p_file = add_text_file(f"phr_{i}", wrapped)
-        fade = min(0.22, round((en - st) * 0.25, 2))
+        fade = min(0.20, round((en - st) * 0.25, 2))
         alpha_expr = f"if(lt(t,{st}+{fade}),(t-{st})/{fade},if(gt(t,{en}-{fade}),({en}-t)/{fade},1))"
-        y_slide = f"410-text_h/2+14*max(0,1-(t-{st})/0.25)"
+        y_slide = f"405-text_h/2+12*max(0,1-(t-{st})/0.22)"
         overlay_filters.append(
             f"drawtext=fontfile={font_ebi}:textfile={p_file}:expansion=none:"
-            f"fontcolor=white:fontsize=68:line_spacing=-10:"
+            f"fontcolor=white:fontsize=64:line_spacing=10:"
             f"shadowcolor=black@0.45:shadowx=2:shadowy=3:"
             f"x=110:y='{y_slide}':alpha='{alpha_expr}':enable='gte(t,{st})*lt(t,{en})'"
         )
@@ -288,12 +305,12 @@ def build_ad_video(
     # Dedicated final 2-second branded CTA headline
     closing_text = f"{cta.strip().upper()} TODAY." if cta.strip() else (brand_name.strip().upper() or "DISCOVER MORE.")
     end_file = add_text_file("end_cta", "\n".join(textwrap.wrap(closing_text, width=16)[:2]))
-    end_alpha = f"min(1,(t-{cta_start})/0.30)"
+    end_alpha = f"min(1,(t-{cta_start})/0.28)"
     overlay_filters.append(
         f"drawtext=fontfile={font_ebi}:textfile={end_file}:expansion=none:"
-        f"fontcolor=white:fontsize=72:line_spacing=-10:"
+        f"fontcolor=white:fontsize=68:line_spacing=10:"
         f"shadowcolor=black@0.45:shadowx=2:shadowy=3:"
-        f"x=110:y=410-text_h/2:alpha='{end_alpha}':enable='gte(t,{cta_start})'"
+        f"x=110:y=405-text_h/2:alpha='{end_alpha}':enable='gte(t,{cta_start})'"
     )
 
     # White rounded CTA pill label + arrow
@@ -304,7 +321,7 @@ def build_ad_video(
             f"fontcolor=0x0f172a:fontsize=28:x=110+(340-text_w)/2:y=700+(72-text_h)/2"
         )
 
-    # WhatsApp & Email footer with clean icons (empty optional fields hidden)
+    # WhatsApp & Email footer (empty optional fields hidden)
     contact_parts = []
     if whatsapp.strip():
         contact_parts.append(f"WA: {whatsapp.strip()}")
@@ -342,10 +359,10 @@ def build_ad_video(
     cmd.extend([
         "-filter_complex", f"{video_chain};{audio_chain}",
         "-map", "[vout]", "-map", "[aout]",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "19",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
         "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
         "-t", dur_str,
-        "-preset", "veryfast", "-threads", "2", "-movflags", "+faststart",
+        "-preset", "ultrafast", "-threads", "0", "-movflags", "+faststart",
         "-progress", "pipe:1", "-nostats",
         out_name,
     ])
